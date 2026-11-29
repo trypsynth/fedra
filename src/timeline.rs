@@ -173,6 +173,13 @@ impl TimelineTextOptions {
 		}
 	}
 
+	/// Whether any of the templates shows the absolute time, which is slow to format for every row.
+	pub fn uses_absolute_time(&self) -> bool {
+		[&self.post_template, &self.boost_template, &self.quote_template, &self.favorite_template]
+			.iter()
+			.any(|template| template.contains("absolute_time"))
+	}
+
 	pub fn from_config_default(config: &Config) -> Self {
 		Self {
 			cw_display: config.content_warning_display,

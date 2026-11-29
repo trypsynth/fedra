@@ -531,7 +531,11 @@ impl Status {
 			content.push_str(&card);
 		}
 		let relative_time = friendly_time(&self.created_at, TimestampFormat::Relative).unwrap_or_default();
-		let absolute_time = friendly_time(&self.created_at, TimestampFormat::Absolute).unwrap_or_default();
+		let absolute_time = if options.uses_absolute_time() {
+			friendly_time(&self.created_at, TimestampFormat::Absolute).unwrap_or_default()
+		} else {
+			String::new()
+		};
 		let visibility = self.visibility_display();
 		let reply_count = count_label(self.replies_count, "reply", "replies");
 		let boost_count = count_label(self.reblogs_count, "boost", "boosts");
