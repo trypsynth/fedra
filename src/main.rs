@@ -252,14 +252,14 @@ pub fn resource_dir() -> std::path::PathBuf {
 /// and focus rather than a background process of the terminal. Must run before wx starts.
 #[cfg(target_os = "macos")]
 fn promote_unbundled_to_regular_app() {
-	use objc::{class, msg_send, runtime::Object, sel, sel_impl};
+	use objc2::{class, msg_send, runtime::AnyObject};
 	if config::home().kind() == homeport::InstallKind::MacBundle {
 		return;
 	}
 	// NSApplicationActivationPolicyRegular = 0.
 	unsafe {
-		let ns_app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
-		let _: () = msg_send![ns_app, setActivationPolicy: 0_isize];
+		let ns_app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+		let _: bool = msg_send![ns_app, setActivationPolicy: 0_isize];
 		let _: () = msg_send![ns_app, activateIgnoringOtherApps: true];
 	}
 }

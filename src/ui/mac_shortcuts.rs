@@ -6,8 +6,8 @@ use std::{
 	rc::Rc,
 };
 
-use block::ConcreteBlock;
-use objc::{class, msg_send, runtime::Object, sel, sel_impl};
+use block2::RcBlock;
+use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
 use wxdragon::{ffi, prelude::*};
 
 use crate::{
@@ -48,12 +48,12 @@ fn wx_key_code(character: u16) -> Option<i32> {
 	}
 }
 
-fn event_key(event: *mut Object) -> Option<(usize, i32)> {
+fn event_key(event: *mut AnyObject) -> Option<(usize, i32)> {
 	let (modifiers, character) = unsafe {
 		let modifiers: usize = msg_send![event, modifierFlags];
 		// Keep AppKit's special key codes: charactersByApplyingModifiers translates
 		// arrows, function keys and Delete into different control characters.
-		let characters: *mut Object = msg_send![event, charactersIgnoringModifiers];
+		let characters: *mut AnyObject = msg_send![event, charactersIgnoringModifiers];
 		let length: usize = msg_send![characters, length];
 		if length == 1 {
 			let character: u16 = msg_send![characters, characterAtIndex: 0_usize];
@@ -63,7 +63,7 @@ fn event_key(event: *mut Object) -> Option<(usize, i32)> {
 		}
 		// Unlike charactersIgnoringModifiers, this also removes Shift. Match the
 		// base key (e.g. '/' rather than '?') and check its modifiers separately.
-		let characters: *mut Object = msg_send![event, charactersByApplyingModifiers: 0_usize];
+		let characters: *mut AnyObject = msg_send![event, charactersByApplyingModifiers: 0_usize];
 		let length: usize = msg_send![characters, length];
 		if length == 0 {
 			return None;
@@ -77,12 +77,12 @@ fn event_key(event: *mut Object) -> Option<(usize, i32)> {
 /// Keep a secondary window's native menu shortcuts visible without selecting
 /// their `NSMenuItems` when pressed. The wx menu handler still performs the action.
 pub(super) fn install_menu_shortcuts(frame: Frame, shortcuts: &'static [(i32, i32)]) {
-	let monitor = ConcreteBlock::new(move |event: *mut Object| -> *mut Object {
+	let monitor = RcBlock::new(move |event: *mut AnyObject| -> *mut AnyObject {
 		if !frame.is_valid() {
 			return event;
 		}
-		let frame_view = frame.get_handle().cast::<Object>();
-		let (frame_window, event_window): (*mut Object, *mut Object) =
+		let frame_view = frame.get_handle().cast::<AnyObject>();
+		let (frame_window, event_window): (*mut AnyObject, *mut AnyObject) =
 			unsafe { (msg_send![frame_view, window], msg_send![event, window]) };
 		if frame_window.is_null() || frame_window != event_window {
 			return event;
@@ -94,17 +94,11 @@ pub(super) fn install_menu_shortcuts(frame: Frame, shortcuts: &'static [(i32, i3
 		let Some((_, id)) = shortcuts.iter().find(|(key, _)| *key == key_code) else { return event };
 		unsafe { ffi::wxd_Window_PostMenuCommand(frame.handle_ptr(), *id) };
 		ptr::null_mut()
-	})
-	.copy();
-	let token: *mut Object = unsafe {
-		let token: *mut Object =
-			msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: KEY_DOWN handler: &*monitor];
-		let _: *mut Object = msg_send![token, retain];
-		token
-	};
+	});
+	let token: Retained<AnyObject> =
+		unsafe { msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: KEY_DOWN, handler: &*monitor] };
 	frame.on_destroy(move |_| unsafe {
-		let _: () = msg_send![class!(NSEvent), removeMonitor: token];
-		let _: () = msg_send![token, release];
+		let _: () = msg_send![class!(NSEvent), removeMonitor: &*token];
 	});
 }
 
@@ -118,7 +112,7 @@ pub(super) fn install(
 	let frame = parts.frame;
 	let timelines_selector = parts.timelines_selector;
 	let timeline_list = parts.timeline_list.clone();
-	let monitor = ConcreteBlock::new(move |event: *mut Object| -> *mut Object {
+	let monitor = RcBlock::new(move |event: *mut AnyObject| -> *mut AnyObject {
 		if is_shutting_down.get() || !(timelines_selector.has_focus() || timeline_list.has_focus()) {
 			return event;
 		}
@@ -142,10 +136,9 @@ pub(super) fn install(
 		let Some(action) = action else { return event };
 		dispatch_action(action, &frame, &ui_tx, &quick_action_keys_enabled);
 		ptr::null_mut()
-	})
-	.copy();
+	});
 	unsafe {
-		let _: *mut Object =
-			msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: KEY_DOWN handler: &*monitor];
+		let _: *mut AnyObject =
+			msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: KEY_DOWN, handler: &*monitor];
 	}
 }
