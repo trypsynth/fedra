@@ -49,19 +49,27 @@ mod system {
 #[cfg(target_os = "macos")]
 mod system {
 	use chrono::{DateTime, Local};
-	use objc2_foundation::{NSDate, NSDateFormatter, NSDateFormatterStyle};
+	use objc2::rc::Retained;
+	use objc2_foundation::{NSDate, NSDateFormatter, NSDateFormatterStyle, NSLocale};
+
+	thread_local! {
+		// Making a formatter costs far more than using one, and the timeline formats a time for every row on each
+		// redraw. The autoupdating locale keeps it in step with System Settings.
+		static FORMATTER: Retained<NSDateFormatter> = {
+			let formatter = NSDateFormatter::new();
+			formatter.setLocale(Some(&NSLocale::autoupdatingCurrentLocale()));
+			formatter.setDateStyle(NSDateFormatterStyle::NoStyle);
+			formatter.setTimeStyle(NSDateFormatterStyle::ShortStyle);
+			formatter
+		};
+	}
 
 	/// Through the system's own formatter, which knows the 24 hour switch in System Settings as well as the region.
 	#[allow(clippy::unnecessary_wraps, reason = "matches the Windows version, which can fail")]
 	pub fn time_of_day(when: DateTime<Local>) -> Option<String> {
 		#[allow(clippy::cast_precision_loss, reason = "an f64 holds whole seconds exactly for millions of years")]
 		let date = NSDate::dateWithTimeIntervalSince1970(when.timestamp() as f64);
-		let time = NSDateFormatter::localizedStringFromDate_dateStyle_timeStyle(
-			&date,
-			NSDateFormatterStyle::NoStyle,
-			NSDateFormatterStyle::ShortStyle,
-		);
-		Some(time.to_string())
+		Some(FORMATTER.with(|formatter| formatter.stringFromDate(&date).to_string()))
 	}
 }
 
