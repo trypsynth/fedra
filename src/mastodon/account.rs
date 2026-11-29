@@ -204,7 +204,7 @@ impl Account {
 		{
 			lines.push(format!("Muted until {until}"));
 		}
-		lines.join("\r\n")
+		lines.join("\n")
 	}
 
 	/// What the web app shows beside the name: the account's roles, and whether it's a bot, a group, moved, a

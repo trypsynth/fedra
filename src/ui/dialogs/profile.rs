@@ -127,7 +127,7 @@ impl ProfileDialog {
 		let featured = self.featured_tags.borrow();
 		if !featured.is_empty() {
 			let tags: Vec<String> = featured.iter().map(|name| format!("#{name}")).collect();
-			text.push_str("\r\nFeatured hashtags: ");
+			text.push_str("\nFeatured hashtags: ");
 			text.push_str(&tags.join(", "));
 		}
 		if let Some(relationship) = self.relationship.borrow().as_ref() {

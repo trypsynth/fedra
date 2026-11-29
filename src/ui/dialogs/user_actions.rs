@@ -47,41 +47,41 @@ pub fn append_relationship_text(text: &mut String, relationship: &Relationship, 
 		// Mastodon's default policy files private mentions from people the recipient doesn't
 		// follow as message requests, and nothing tells the sender.
 		if !relationship.followed_by && !relationship.blocking {
-			body.push_str("Your direct messages may reach them as a message request, since they don't follow you.\r\n");
+			body.push_str("Your direct messages may reach them as a message request, since they don't follow you.\n");
 		}
 	}
 	if relationship.requested {
-		body.push_str("You have requested to follow this person.\r\n");
+		body.push_str("You have requested to follow this person.\n");
 	}
 	if relationship.requested_by {
-		body.push_str("This person has requested to follow you.\r\n");
+		body.push_str("This person has requested to follow you.\n");
 	}
 	if relationship.blocking {
-		body.push_str("You have blocked this person.\r\n");
+		body.push_str("You have blocked this person.\n");
 	}
 	if relationship.blocked_by {
-		body.push_str("This person has blocked you.\r\n");
+		body.push_str("This person has blocked you.\n");
 	}
 	if relationship.muting && relationship.muting_notifications {
-		body.push_str("You have muted this person and their notifications.\r\n");
+		body.push_str("You have muted this person and their notifications.\n");
 	} else if relationship.muting {
-		body.push_str("You have muted this person, but not their notifications.\r\n");
+		body.push_str("You have muted this person, but not their notifications.\n");
 	}
 	if relationship.endorsed {
-		body.push_str("You feature this person on your profile.\r\n");
+		body.push_str("You feature this person on your profile.\n");
 	}
 	if relationship.domain_blocking {
-		body.push_str("You have blocked this person's domain.\r\n");
+		body.push_str("You have blocked this person's domain.\n");
 	}
 	if !relationship.note.is_empty() {
 		let note = crate::html::strip_html(&relationship.note);
 		if !note.trim().is_empty() {
-			body.push_str("\r\nNote:\r\n");
+			body.push_str("\nNote:\n");
 			body.push_str(&note);
 		}
 	}
 	if !body.is_empty() {
-		text.push_str("\r\n\r\nRelationship:\r\n");
+		text.push_str("\n\nRelationship:\n");
 		text.push_str(&body);
 	}
 }
