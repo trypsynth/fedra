@@ -365,16 +365,31 @@ pub(super) fn load_more(ctx: &mut UiCommandContext<'_>) {
 	}
 }
 
+/// How long the timeline's name waits after a switch for the screen reader to start reading the post.
+#[cfg(target_os = "macos")]
+const TIMELINE_NAME_DELAY_MS: i32 = 300;
+
+/// Switches to the timeline at `index` and says its name.
+fn switch_and_announce(ctx: &mut UiCommandContext<'_>, index: usize) {
+	let name = ctx.state.timeline_manager.display_names().get(index).cloned();
+	#[cfg(not(target_os = "macos"))]
+	if let Some(name) = &name {
+		ctx.live_region.announce(name);
+	}
+	handle_ui_command(UiCommand::TimelineSelectionChanged(index), ctx);
+	// VoiceOver reads the post the list lands on a moment after the list next draws, and that cuts off anything said
+	// before it. Said once it has started, the name is queued behind the post.
+	#[cfg(target_os = "macos")]
+	if let Some(name) = name {
+		crate::speech::speak_queued_after(&name, TIMELINE_NAME_DELAY_MS);
+	}
+}
+
 pub(super) fn switch_timeline_by_index(ctx: &mut UiCommandContext<'_>, index: usize) {
-	let state = &mut *ctx.state;
-	let live_region = ctx.live_region;
-	if index < state.timeline_manager.len() {
-		if let Some(name) = state.timeline_manager.display_names().get(index) {
-			live_region.announce(name);
-		}
-		handle_ui_command(UiCommand::TimelineSelectionChanged(index), ctx);
+	if index < ctx.state.timeline_manager.len() {
+		switch_and_announce(ctx, index);
 	} else {
-		live_region.announce("No timeline at this position");
+		ctx.live_region.announce("No timeline at this position");
 	}
 }
 
@@ -434,30 +449,22 @@ pub(super) fn timeline_entry_selection_changed(ctx: &mut UiCommandContext<'_>, i
 
 pub(super) fn switch_next_timeline(ctx: &mut UiCommandContext<'_>) {
 	let state = &mut *ctx.state;
-	let live_region = ctx.live_region;
 	if state.timeline_manager.len() <= 1 {
 		return;
 	}
 	let current = state.timeline_manager.active_index();
 	let next = (current + 1) % state.timeline_manager.len();
-	if let Some(name) = state.timeline_manager.display_names().get(next) {
-		live_region.announce(name);
-	}
-	handle_ui_command(UiCommand::TimelineSelectionChanged(next), ctx);
+	switch_and_announce(ctx, next);
 }
 
 pub(super) fn switch_prev_timeline(ctx: &mut UiCommandContext<'_>) {
 	let state = &mut *ctx.state;
-	let live_region = ctx.live_region;
 	if state.timeline_manager.len() <= 1 {
 		return;
 	}
 	let current = state.timeline_manager.active_index();
 	let prev = (current + state.timeline_manager.len() - 1) % state.timeline_manager.len();
-	if let Some(name) = state.timeline_manager.display_names().get(prev) {
-		live_region.announce(name);
-	}
-	handle_ui_command(UiCommand::TimelineSelectionChanged(prev), ctx);
+	switch_and_announce(ctx, prev);
 }
 
 pub(super) fn move_timeline_left(ctx: &mut UiCommandContext<'_>) {
