@@ -2145,9 +2145,9 @@ dependencies = [
 
 [[package]]
 name = "quiet-list"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db0c782c6c505eca6d1df8254e97b419c80ec7a4a87dcb977ef14745507d1420"
+checksum = "7410efb3006e4979245f04968d5c04c44bb7add1c5095cb89855486400934fa4"
 dependencies = [
  "accesskit",
  "accesskit_windows",

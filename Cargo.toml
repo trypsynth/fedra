@@ -20,7 +20,7 @@ key-chord = "0.2.2"
 live-region = "0.3.3"
 logkeeper = "0.1.0"
 minijinja = { version = "3.0.0", default-features = false, features = ["macros"] }
-quiet-list = "0.1.1"
+quiet-list = "0.1.2"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "stream", "json", "multipart", "form", "rustls-no-provider"] }
 rodio = { version = "0.23.0", default-features = false, features = ["playback", "tracing", "mp4", "mp3", "vorbis", "wav", "flac"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
