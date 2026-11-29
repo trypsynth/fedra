@@ -483,9 +483,10 @@ fn main() {
 		if !start_hidden {
 			frame.show(true);
 			ship_shape::ui::bring_to_front_after_update(&frame);
-			// macOS otherwise leaves keyboard focus nowhere Tab can move on from.
+			// macOS otherwise leaves keyboard focus nowhere Tab can move on from. The timelines list has rows from the
+			// start, while the timeline is empty until its posts load.
 			if cfg!(target_os = "macos") {
-				window_parts.timeline_list.set_focus();
+				window_parts.timelines_selector.set_focus();
 			}
 		}
 		tracing::info!(hidden = start_hidden, "started");
