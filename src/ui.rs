@@ -4,6 +4,8 @@ pub mod dialogs;
 pub mod ids;
 pub mod keys;
 #[cfg(target_os = "macos")]
+pub mod mac_focus;
+#[cfg(target_os = "macos")]
 mod mac_shortcuts;
 pub mod menu;
 mod shortcuts;

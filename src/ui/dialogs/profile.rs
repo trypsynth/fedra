@@ -278,6 +278,8 @@ pub fn prompt_for_account_selection(
 		dialog_timeline.end_modal(ID_VIEW_TIMELINE);
 	});
 	dialog.centre();
+	#[cfg(target_os = "macos")]
+	crate::ui::mac_focus::open_on(&combo);
 	let result = dialog.show_modal();
 	let selection = combo.get_selection();
 	dialog.destroy();
@@ -310,6 +312,8 @@ pub fn prompt_for_account_choice(
 	dialog_sizer.add(&panel, 1, SizerFlag::Expand, 0);
 	dialog.set_sizer(dialog_sizer, true);
 	dialog.centre();
+	#[cfg(target_os = "macos")]
+	crate::ui::mac_focus::open_on(&combo);
 	let result = dialog.show_modal();
 	let selection = combo.get_selection();
 	dialog.destroy();

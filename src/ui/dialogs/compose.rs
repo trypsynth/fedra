@@ -1220,6 +1220,8 @@ pub fn prompt_for_compose(
 	});
 	dialog.centre();
 	content_text.set_focus();
+	#[cfg(target_os = "macos")]
+	crate::ui::mac_focus::open_on(&content_text);
 	if !initial_content.is_empty() {
 		content_text.set_insertion_point_end();
 	}

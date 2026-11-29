@@ -56,6 +56,8 @@ pub fn prompt_for_user_lookup(
 		dialog_timeline.end_modal(ID_VIEW_TIMELINE);
 	});
 	dialog.centre();
+	#[cfg(target_os = "macos")]
+	crate::ui::mac_focus::open_on(&combo);
 	let result = dialog.show_modal();
 	let value = combo.get_value();
 	dialog.destroy();
