@@ -517,13 +517,19 @@ impl ActionId {
 		}
 	}
 
-	#[allow(clippy::match_same_arms, reason = "one arm per action keeps the default table readable")]
 	pub fn default_chord(self, quick: bool) -> Option<KeyChord> {
 		if cfg!(target_os = "macos")
 			&& let Some(chord) = self.mac_default_chord(quick)
 		{
 			return Some(chord);
 		}
+		self.portable_default_chord(quick)
+	}
+
+	/// The default before macOS moves it off a key the system keeps. Global shortcuts start from this, as their own
+	/// modifiers already keep them clear of those keys.
+	#[allow(clippy::match_same_arms, reason = "one arm per action keeps the default table readable")]
+	fn portable_default_chord(self, quick: bool) -> Option<KeyChord> {
 		if quick {
 			match self {
 				Self::NewPost => Some(KeyChord::new(false, false, false, "C")),
@@ -847,7 +853,7 @@ impl GlobalAction {
 			) => None,
 			// Ctrl+Alt+Shift+Win is the Office key, and Windows opens an Office app for these letters.
 			Self::Action(action) => {
-				let chord = action.default_chord(false)?;
+				let chord = action.portable_default_chord(false)?;
 				if chord.shift && OFFICE_KEYS.contains(&chord.key.as_str()) {
 					return None;
 				}
