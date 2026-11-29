@@ -57,6 +57,12 @@ use wxdragon::prelude::*;
 
 /// Whether this platform has a spell checker to offer the options dialog.
 pub const AVAILABLE: bool = true;
+/// Whether Fedra says when a word is misspelled itself, as an option.
+pub const CAN_ANNOUNCE: bool = true;
+/// What the language choice calls the spell checker's own pick.
+pub const DEFAULT_LANGUAGE_NAME: &str = "Windows default";
+/// The key that goes to the next mistake, as the options dialog names it.
+pub const NEXT_MISTAKE_KEY: &str = "F7";
 
 const MAX_CHECKED: usize = 20_000;
 const MAX_SUGGESTIONS: usize = 7;

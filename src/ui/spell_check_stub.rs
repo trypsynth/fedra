@@ -5,6 +5,12 @@ use wxdragon::prelude::*;
 
 /// Whether this platform has a spell checker to offer the options dialog.
 pub const AVAILABLE: bool = false;
+/// Whether Fedra says when a word is misspelled itself, as an option.
+pub const CAN_ANNOUNCE: bool = false;
+/// What the language choice calls the spell checker's own pick.
+pub const DEFAULT_LANGUAGE_NAME: &str = "System default";
+/// The key that goes to the next mistake, as the options dialog names it.
+pub const NEXT_MISTAKE_KEY: &str = "F7";
 
 pub fn languages() -> Vec<(String, String)> {
 	Vec::new()

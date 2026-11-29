@@ -9,7 +9,10 @@ pub mod menu;
 mod shortcuts;
 #[cfg(windows)]
 pub mod spell_check;
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+#[path = "ui/spell_check_mac.rs"]
+pub mod spell_check;
+#[cfg(not(any(windows, target_os = "macos")))]
 #[path = "ui/spell_check_stub.rs"]
 pub mod spell_check;
 pub mod timeline_list;

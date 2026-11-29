@@ -41,7 +41,7 @@ pub struct ComposingTab {
 	spell_check: CheckBox,
 	spell_check_announce: CheckBox,
 	spell_language: Choice,
-	/// Tags and names, in the order the language choice lists them after the Windows default.
+	/// Tags and names, in the order the language choice lists them after the spell checker's own pick.
 	languages: Vec<(String, String)>,
 }
 
@@ -49,13 +49,16 @@ impl ComposingTab {
 	pub fn new(panel: Panel, initial: &ComposingSettings) -> Self {
 		let enter_to_send = checkbox(panel, "Use &enter to send posts", initial.enter_to_send);
 		let confirm_discard = checkbox(panel, "As&k before discarding a post", initial.confirm_discard);
-		let spell_check =
-			checkbox(panel, "Check s&pelling in the post box (F7 goes to the next mistake)", initial.spell_check);
+		let spell_check = checkbox(
+			panel,
+			&format!("Check s&pelling in the post box ({} goes to the next mistake)", spell_check::NEXT_MISTAKE_KEY),
+			initial.spell_check,
+		);
 		let spell_check_announce =
 			checkbox(panel, "Say when a word you type is mis&spelled", initial.spell_check_announce);
 		let languages = spell_check::languages();
 		let language_label = StaticText::builder(&panel).with_label("Spelling &language:").build();
-		let mut names = vec!["Windows default".to_string()];
+		let mut names = vec![spell_check::DEFAULT_LANGUAGE_NAME.to_string()];
 		names.extend(languages.iter().map(|(_, name)| name.clone()));
 		let spell_language = Choice::builder(&panel).with_choices(names).build();
 		let selected = languages
@@ -75,6 +78,8 @@ impl ComposingTab {
 			spell_check_announce.show(false);
 			language_label.show(false);
 			spell_language.show(false);
+		} else if !spell_check::CAN_ANNOUNCE {
+			spell_check_announce.show(false);
 		}
 		sizer.finish(panel);
 		Self { panel, enter_to_send, confirm_discard, spell_check, spell_check_announce, spell_language, languages }
