@@ -269,6 +269,9 @@ pub fn show_post_view_dialog(parent: &Frame, status: &Status) -> Option<UiComman
 	web_view.set_page(&html, "");
 	// The reused dialog restores focus to whichever button closed it last.
 	web_view.set_focus();
+	// wxWidgets 3.3.4 takes a return code left from the last EndModal() for one called while showing, so the reused
+	// dialog would stay hidden and hand back how it was closed last time (wxWidgets/wxWidgets#27215).
+	dialog.set_return_code(0);
 	let result = dialog.show_modal();
 	match result {
 		ID_REPLY => Some(UiCommand::Reply { reply_all: true }),
