@@ -269,14 +269,20 @@ fn loading_label<T>(what: &str, update: &Load<T>) -> String {
 /// the UI thread via `call_after`; the `AudioOutput`/`Player` are only ever
 /// created on the UI thread afterward.
 struct DecodedSource {
-	decoder: rodio::Decoder<std::io::BufReader<std::fs::File>>,
+	decoder: audio::TrackDecoder,
 	total_duration: Option<Duration>,
 	media: Arc<TempMedia>,
 }
 
 fn build_decoded_source(media: Arc<TempMedia>) -> Result<DecodedSource, String> {
 	let file = std::fs::File::open(&media.path).map_err(|e| e.to_string())?;
-	let decoder = rodio::Decoder::try_from(file).map_err(|_| "Could not play that file".to_string())?;
+	let decoder = audio::TrackDecoder::open(file).map_err(|e| match e {
+		audio::OpenError::NoAudio => "it has no sound to play".to_string(),
+		audio::OpenError::Unsupported(e) => {
+			tracing::warn!(error = %e, "couldn't decode media");
+			"Could not play that file".to_string()
+		}
+	})?;
 	let total_duration = decoder.total_duration();
 	Ok(DecodedSource { decoder, total_duration, media })
 }
@@ -478,7 +484,7 @@ pub fn show_media_player(parent: &impl WxWidget, url: String, kind: &str, _acces
 					if s.player.empty() {
 						// Reached the end: start over from the beginning
 						// rather than doing nothing.
-						match std::fs::File::open(&s.media.path).ok().and_then(|f| rodio::Decoder::try_from(f).ok()) {
+						match std::fs::File::open(&s.media.path).ok().and_then(|f| audio::TrackDecoder::open(f).ok()) {
 							Some(decoder) => {
 								s.player.append(decoder);
 								s.player.play();
