@@ -763,11 +763,11 @@ pub(super) fn open_post(ctx: &mut UiCommandContext<'_>) {
 	for link in post_links(state, target) {
 		choices.push((format!("Open {}", link.url), OpenTarget::Link(link.url)));
 	}
-	let only_link_but_asked =
-		state.config.always_show_link_dialog && matches!(choices.as_slice(), [(_, OpenTarget::Link(_))]);
+	// A lone link opens straight away, but a poll or media always asks, since the user may want the thread instead.
+	let lone_link = !state.config.always_show_link_dialog && matches!(choices.as_slice(), [(_, OpenTarget::Link(_))]);
 	match choices.len() {
 		0 => handle_ui_command(UiCommand::ViewThread, ctx),
-		1 if !only_link_but_asked => {
+		1 if lone_link => {
 			if let Some((_, target)) = choices.pop() {
 				open_target(ctx, target);
 			}
