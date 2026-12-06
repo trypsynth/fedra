@@ -82,16 +82,9 @@ jobs:
         # another, whose PDBs its objects don't match. rust-cache ignores its key input once there's a shared key.
         shared-key: release-windows-${{ matrix.arch }}-wx-${{ steps.wxdragon.outputs.hash }}-msvc${{ env.VCToolsVersion }}
         save-if: false
-    # After the Rust cache, since post steps run in reverse: this one saves before rust-cache's cleanup would drop it.
-    - name: Cache wxWidgets build
-      uses: actions/cache/restore@v6
-      with:
-        path: |
-          target/release/wxwidgets_cmake_build
-          target/release/wxdragon_sys_cmake_build
-        # CMake keeps the toolset's linker path, which a runner image with a newer MSVC no longer has.
-        key: wx-cmake-release-${{ runner.os }}-${{ matrix.arch }}-${{ steps.wxdragon.outputs.hash }}-msvc${{ env.VCToolsVersion }}
-    # A hit on the Rust cache with a miss on this one would leave wxdragon-sys counted as built with its libraries gone.
+    # The CMake build trees aren't cached: they hold absolute paths, and CMake fails on a cache made under another
+    # drive (C: vs D:), which hosted runners switch between. So wxWidgets is rebuilt, as Paperback does. Rust-cache
+    # would otherwise leave wxdragon-sys counted as built with its libraries gone.
     - name: Rebuild wxdragon-sys if its CMake output is missing
       shell: pwsh
       run: |
