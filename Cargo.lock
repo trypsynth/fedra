@@ -749,6 +749,7 @@ dependencies = [
  "serde_json",
  "ship-shape",
  "shipfitter",
+ "symphonia",
  "sys-locale",
  "tracing",
  "tungstenite",
