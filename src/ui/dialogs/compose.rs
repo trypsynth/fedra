@@ -1225,25 +1225,46 @@ pub fn prompt_for_compose(
 	if !initial_content.is_empty() {
 		content_text.set_insertion_point_end();
 	}
-	let unsent = || {
-		let cw = if cw_checkbox.get_value() { cw_text.get_value() } else { String::new() };
-		content_text.get_value().trim() != initial_content.trim()
-			|| cw.trim() != initial_cw.as_deref().unwrap_or_default().trim()
-			|| *media_items.borrow() != opened_media
-			|| *poll_state.borrow() != opened_poll
-	};
-	// Every way out but sending ends the modal loop the same way, so asking here covers Cancel, Escape and closing
-	// the window alike. Showing it again keeps everything as it was.
-	let result = loop {
-		let result = dialog.show_modal();
-		if result == ID_OK
-			|| !confirm_discard
-			|| !unsent()
-			|| wx_utils::confirm(&dialog, "Discard your changes?", &discard_title)
-		{
-			break result;
+	let unsent = {
+		let initial_content = initial_content.clone();
+		let initial_cw = initial_cw.clone();
+		let media_items = media_items.clone();
+		let poll_state = poll_state.clone();
+		move || {
+			let cw = if cw_checkbox.get_value() { cw_text.get_value() } else { String::new() };
+			content_text.get_value().trim() != initial_content.trim()
+				|| cw.trim() != initial_cw.as_deref().unwrap_or_default().trim()
+				|| *media_items.borrow() != opened_media
+				|| *poll_state.borrow() != opened_poll
 		}
 	};
+	// Cancel, Escape and the window's close button are asked here, before the modal loop ends, so answering No leaves
+	// the dialog exactly as it was. Re-entering show_modal afterwards let Escape end it again straight away.
+	let should_discard = Rc::new(move |dialog: &Dialog| {
+		!confirm_discard || !unsent() || wx_utils::confirm(dialog, "Discard your changes?", &discard_title)
+	});
+	{
+		let should_discard = Rc::clone(&should_discard);
+		let dialog_cancel = dialog;
+		cancel_button.bind_internal(EventType::COMMAND_BUTTON_CLICKED, move |event| {
+			// The default is to pass the click on, and the dialog's own handler would close it whatever was answered.
+			event.skip(false);
+			if should_discard(&dialog_cancel) {
+				dialog_cancel.end_modal(ID_CANCEL);
+			}
+		});
+	}
+	{
+		let should_discard = Rc::clone(&should_discard);
+		let dialog_close = dialog;
+		dialog.on_close(move |event| {
+			if should_discard(&dialog_close) {
+				dialog_close.end_modal(ID_CANCEL);
+			}
+			event.skip(false);
+		});
+	}
+	let result = dialog.show_modal();
 	spell_check::detach(&content_text);
 	spell_check::detach(&cw_text);
 	mention_timer.stop();
