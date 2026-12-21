@@ -1226,8 +1226,6 @@ pub fn prompt_for_compose(
 		content_text.set_insertion_point_end();
 	}
 	let unsent = {
-		let initial_content = initial_content.clone();
-		let initial_cw = initial_cw.clone();
 		let media_items = media_items.clone();
 		let poll_state = poll_state.clone();
 		move || {
