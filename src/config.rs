@@ -125,9 +125,6 @@ pub struct Config {
 	pub saved_window_hidden: bool,
 	#[serde(default = "default_spell_check")]
 	pub spell_check: bool,
-	/// Say "Misspelled: word" when a word is finished wrongly. Off by default.
-	#[serde(default)]
-	pub spell_check_announce: bool,
 	/// A spell checker language tag, such as `en-GB`. Empty means the Windows language.
 	#[serde(default)]
 	pub spell_language: String,
@@ -1257,7 +1254,6 @@ impl Default for Config {
 			update_channel: UpdateChannel::default(),
 			log_level: DEFAULT_LOG_LEVEL,
 			spell_check: true,
-			spell_check_announce: false,
 			spell_language: String::new(),
 			legacy_hotkey: None,
 			global_keys: false,

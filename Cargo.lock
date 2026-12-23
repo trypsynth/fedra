@@ -12,12 +12,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "accesskit"
+version = "0.25.2"
+source = "git+https://github.com/AccessKit/accesskit?rev=e3d1bcfb7e71853f182666d8bd9d8c4cdc0bad63#e3d1bcfb7e71853f182666d8bd9d8c4cdc0bad63"
+dependencies = [
+ "uuid",
+]
+
+[[package]]
 name = "accesskit_consumer"
 version = "0.39.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f3da8f27636015191b2264ee1df681503170a632cafd832fdc1edfdd4e3a2fd3"
 dependencies = [
- "accesskit",
+ "accesskit 0.25.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "hashbrown",
+]
+
+[[package]]
+name = "accesskit_consumer"
+version = "0.39.3"
+source = "git+https://github.com/AccessKit/accesskit?rev=e3d1bcfb7e71853f182666d8bd9d8c4cdc0bad63#e3d1bcfb7e71853f182666d8bd9d8c4cdc0bad63"
+dependencies = [
+ "accesskit 0.25.2 (git+https://github.com/AccessKit/accesskit?rev=e3d1bcfb7e71853f182666d8bd9d8c4cdc0bad63)",
  "hashbrown",
 ]
 
@@ -27,8 +44,21 @@ version = "0.35.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "498668b90da9995302a0055aaecad4756932333da2ddef6baee1c00844c430fc"
 dependencies = [
- "accesskit",
- "accesskit_consumer",
+ "accesskit 0.25.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "accesskit_consumer 0.39.2",
+ "hashbrown",
+ "static_assertions",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
+name = "accesskit_windows"
+version = "0.35.3"
+source = "git+https://github.com/AccessKit/accesskit?rev=e3d1bcfb7e71853f182666d8bd9d8c4cdc0bad63#e3d1bcfb7e71853f182666d8bd9d8c4cdc0bad63"
+dependencies = [
+ "accesskit 0.25.2 (git+https://github.com/AccessKit/accesskit?rev=e3d1bcfb7e71853f182666d8bd9d8c4cdc0bad63)",
+ "accesskit_consumer 0.39.3",
  "hashbrown",
  "static_assertions",
  "windows",
@@ -722,8 +752,8 @@ dependencies = [
 name = "fedra"
 version = "0.9.1"
 dependencies = [
- "accesskit",
- "accesskit_windows",
+ "accesskit 0.25.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "accesskit_windows 0.35.2",
  "anyhow",
  "block2",
  "chrono",
@@ -2150,8 +2180,8 @@ version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7410efb3006e4979245f04968d5c04c44bb7add1c5095cb89855486400934fa4"
 dependencies = [
- "accesskit",
- "accesskit_windows",
+ "accesskit 0.25.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "accesskit_windows 0.35.2",
  "windows-sys 0.61.2",
  "wxdragon",
 ]
@@ -3376,6 +3406,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d245f478577f809a851594d02313b640fb437e0bb33866753cff937863096954"
 
 [[package]]
+name = "unicode-segmentation"
+version = "1.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
+
+[[package]]
 name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3823,9 +3859,12 @@ dependencies = [
 [[package]]
 name = "wordsmith"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "76e12557df082d78de711489b02e97a722f203accb1bbd610d335df4129e42f6"
+source = "git+https://github.com/accessware/wordsmith?rev=022de53425be2b43468a344dc41a5911a9152e1c#022de53425be2b43468a344dc41a5911a9152e1c"
 dependencies = [
+ "accesskit 0.25.2 (git+https://github.com/AccessKit/accesskit?rev=e3d1bcfb7e71853f182666d8bd9d8c4cdc0bad63)",
+ "accesskit_windows 0.35.3",
+ "unicode-segmentation",
+ "windows",
  "wxdragon",
 ]
 

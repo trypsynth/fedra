@@ -41,11 +41,7 @@ fn apply_options(ctx: &mut UiCommandContext<'_>, options: dialogs::OptionsDialog
 	if refresh_changed {
 		apply_refresh_interval(state);
 	}
-	crate::ui::spell_check::configure(
-		state.config.spell_check,
-		state.config.spell_check_announce,
-		&state.config.spell_language,
-	);
+	crate::ui::spell_check::configure(state.config.spell_check, &state.config.spell_language);
 	update_window_title(state, frame);
 	if state.config.content_warning_display != ContentWarningDisplay::WarningOnly {
 		state.cw_expanded.clear();

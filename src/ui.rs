@@ -17,6 +17,10 @@ pub mod spell_check;
 #[cfg(not(any(windows, target_os = "macos")))]
 #[path = "ui/spell_check_stub.rs"]
 pub mod spell_check;
+#[cfg(not(windows))]
+pub mod text_box;
+#[cfg(windows)]
+pub use wordsmith::spelling as text_box;
 pub mod timeline_list;
 pub mod timeline_view;
 pub mod update_check;

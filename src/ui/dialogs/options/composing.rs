@@ -9,7 +9,6 @@ pub struct ComposingSettings {
 	pub enter_to_send: bool,
 	pub confirm_discard: bool,
 	pub spell_check: bool,
-	pub spell_check_announce: bool,
 	/// A spell checker language tag. Empty means the Windows language.
 	pub spell_language: String,
 }
@@ -20,7 +19,6 @@ impl ComposingSettings {
 			enter_to_send: config.enter_to_send,
 			confirm_discard: config.confirm_discard,
 			spell_check: config.spell_check,
-			spell_check_announce: config.spell_check_announce,
 			spell_language: config.spell_language.clone(),
 		}
 	}
@@ -29,7 +27,6 @@ impl ComposingSettings {
 		config.enter_to_send = self.enter_to_send;
 		config.confirm_discard = self.confirm_discard;
 		config.spell_check = self.spell_check;
-		config.spell_check_announce = self.spell_check_announce;
 		config.spell_language = self.spell_language;
 	}
 }
@@ -39,7 +36,6 @@ pub struct ComposingTab {
 	enter_to_send: CheckBox,
 	confirm_discard: CheckBox,
 	spell_check: CheckBox,
-	spell_check_announce: CheckBox,
 	spell_language: Choice,
 	/// Tags and names, in the order the language choice lists them after the spell checker's own pick.
 	languages: Vec<(String, String)>,
@@ -51,11 +47,9 @@ impl ComposingTab {
 		let confirm_discard = checkbox(panel, "As&k before discarding a post", initial.confirm_discard);
 		let spell_check = checkbox(
 			panel,
-			&format!("Check s&pelling in the post box ({} goes to the next mistake)", spell_check::NEXT_MISTAKE_KEY),
+			&format!("Check s&pelling in the post box ({})", spell_check::HOW_TO_FIX),
 			initial.spell_check,
 		);
-		let spell_check_announce =
-			checkbox(panel, "Say when a word you type is mis&spelled", initial.spell_check_announce);
 		let languages = spell_check::languages();
 		let language_label = StaticText::builder(&panel).with_label("Spelling &language:").build();
 		let mut names = vec![spell_check::DEFAULT_LANGUAGE_NAME.to_string()];
@@ -70,19 +64,15 @@ impl ComposingTab {
 		sizer.add(&enter_to_send);
 		sizer.add(&confirm_discard);
 		sizer.add(&spell_check);
-		sizer.add(&spell_check_announce);
 		sizer.add_labeled(language_label, &spell_language, true);
 		if !spell_check::AVAILABLE {
 			// Kept so the saved values carry over, but there's nothing to set them on.
 			spell_check.show(false);
-			spell_check_announce.show(false);
 			language_label.show(false);
 			spell_language.show(false);
-		} else if !spell_check::CAN_ANNOUNCE {
-			spell_check_announce.show(false);
 		}
 		sizer.finish(panel);
-		Self { panel, enter_to_send, confirm_discard, spell_check, spell_check_announce, spell_language, languages }
+		Self { panel, enter_to_send, confirm_discard, spell_check, spell_language, languages }
 	}
 
 	pub fn values(&self) -> ComposingSettings {
@@ -90,7 +80,6 @@ impl ComposingTab {
 			enter_to_send: self.enter_to_send.get_value(),
 			confirm_discard: self.confirm_discard.get_value(),
 			spell_check: self.spell_check.get_value(),
-			spell_check_announce: self.spell_check_announce.get_value(),
 			spell_language: self
 				.spell_language
 				.get_selection()

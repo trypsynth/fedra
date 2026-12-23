@@ -13,7 +13,7 @@ use crate::{
 	AppState,
 	config::ContentWarningDisplay,
 	mastodon::{Account, Language, Mention, PollLimits, Status},
-	ui::{keys, spell_check},
+	ui::{keys, text_box::TextBox},
 };
 
 const DEFAULT_MAX_POST_CHARS: usize = 500;
@@ -181,8 +181,7 @@ fn prompt_for_poll(
 	let add_button = Button::builder(&panel).with_label("Add Option").build();
 	let remove_button = Button::builder(&panel).with_label("Remove Option").build();
 	let option_label = StaticText::builder(&panel).with_label("Selected option text:").build();
-	let option_text = TextCtrl::builder(&panel).build();
-	spell_check::install(&option_text, spell_check::announcer(&panel));
+	let option_text = TextBox::single_line(&panel, "Selected option text");
 	let limits = limits.clone();
 	let presets_secs: Vec<u32> = DURATION_PRESETS
 		.iter()
@@ -221,7 +220,7 @@ fn prompt_for_poll(
 	main_sizer.add(&list_label, 0, SizerFlag::Expand | SizerFlag::All, 8);
 	main_sizer.add_sizer(&list_sizer, 1, SizerFlag::Expand | SizerFlag::Left | SizerFlag::Right, 8);
 	main_sizer.add(&option_label, 0, SizerFlag::Expand | SizerFlag::Left | SizerFlag::Right | SizerFlag::Top, 8);
-	main_sizer.add(&option_text, 0, SizerFlag::Expand | SizerFlag::Left | SizerFlag::Right, 8);
+	main_sizer.add(&option_text.panel(), 0, SizerFlag::Expand | SizerFlag::Left | SizerFlag::Right, 8);
 	main_sizer.add(&duration_label, 0, SizerFlag::Expand | SizerFlag::Left | SizerFlag::Right | SizerFlag::Top, 8);
 	main_sizer.add(&duration_choice, 0, SizerFlag::Expand | SizerFlag::Left | SizerFlag::Right, 8);
 	main_sizer.add(&multiple_checkbox, 0, SizerFlag::Expand | SizerFlag::All, 8);
@@ -244,12 +243,12 @@ fn prompt_for_poll(
 	if options.borrow().is_empty() {
 		remove_button.enable(false);
 		option_label.enable(false);
-		option_text.enable(false);
+		option_text.panel().enable(false);
 	} else {
 		poll_list.set_selection(0, true);
 		remove_button.enable(true);
 		option_label.enable(true);
-		option_text.enable(true);
+		option_text.panel().enable(true);
 		let first_option = options.borrow().first().cloned();
 		if let Some(first) = first_option {
 			option_text.change_value(&first);
@@ -289,7 +288,7 @@ fn prompt_for_poll(
 		remove_button_add.enable(true);
 		option_label_add.enable(true);
 		option_text_add.change_value("");
-		option_text_add.enable(true);
+		option_text_add.panel().enable(true);
 		if !can_add_more {
 			add_button_add.enable(false);
 		}
@@ -317,7 +316,7 @@ fn prompt_for_poll(
 			if items_snapshot.is_empty() {
 				remove_button_remove.enable(false);
 				option_text_remove.change_value("");
-				option_text_remove.enable(false);
+				option_text_remove.panel().enable(false);
 				option_label_remove.enable(false);
 			} else {
 				let next = index.min(items_snapshot.len() - 1);
@@ -327,7 +326,7 @@ fn prompt_for_poll(
 				option_text_remove.change_value(&items_snapshot[next]);
 				remove_button_remove.enable(true);
 				option_label_remove.enable(true);
-				option_text_remove.enable(true);
+				option_text_remove.panel().enable(true);
 			}
 		}
 		if options_remove.borrow().len() < limits.max_options {
@@ -355,11 +354,10 @@ fn prompt_for_poll(
 	});
 	let options_edit = options.clone();
 	let poll_list_edit = poll_list_select;
-	option_text_select.on_text_changed(move |_| {
-		spell_check::text_changed(&option_text_select);
+	option_text_select.on_text_changed(move || {
 		let selection = poll_list_edit.get_selection().map(|sel| sel as usize);
 		let updated = if let Some(index) = selection {
-			let value = option_text_select.get_value();
+			let value = option_text_select.value();
 			let trimmed = value.trim().to_string();
 			if trimmed.chars().count() > limits.max_option_chars {
 				return;
@@ -386,7 +384,6 @@ fn prompt_for_poll(
 	});
 	dialog.centre();
 	let result = dialog.show_modal();
-	spell_check::detach(&option_text);
 	let mut options = options.borrow().clone();
 	let selected_preset = duration_choice.get_selection().and_then(|i| presets_secs.get(i as usize).copied());
 	let multiple = multiple_checkbox.get_value();
@@ -431,9 +428,8 @@ fn prompt_for_media(
 	let sensitive_checkbox = CheckBox::builder(&panel).with_label("Mark media as sensitive").build();
 	sensitive_checkbox.set_value(initial_sensitive);
 	let desc_label = StaticText::builder(&panel).with_label("&Description for selected media:").build();
-	let desc_text = TextCtrl::builder(&panel).with_style(TextCtrlStyle::MultiLine).build();
-	desc_text.set_min_size(Size::new(-1, 80));
-	spell_check::install(&desc_text, spell_check::announcer(&panel));
+	let desc_text = TextBox::new(&panel, "Description for selected media");
+	desc_text.panel().set_min_size(Size::new(-1, 80));
 	let buttons_sizer = BoxSizer::builder(Orientation::Horizontal).build();
 	let ok_button = Button::builder(&panel).with_id(ID_MEDIA_OK).with_label("Done").build();
 	ok_button.set_default();
@@ -451,7 +447,7 @@ fn prompt_for_media(
 	main_sizer.add_sizer(&list_sizer, 1, SizerFlag::Expand | SizerFlag::Left | SizerFlag::Right, 8);
 	main_sizer.add(&sensitive_checkbox, 0, SizerFlag::Expand | SizerFlag::Left | SizerFlag::Right | SizerFlag::Top, 8);
 	main_sizer.add(&desc_label, 0, SizerFlag::Expand | SizerFlag::Left | SizerFlag::Right | SizerFlag::Top, 8);
-	main_sizer.add(&desc_text, 1, SizerFlag::Expand | SizerFlag::Left | SizerFlag::Right, 8);
+	main_sizer.add(&desc_text.panel(), 1, SizerFlag::Expand | SizerFlag::Left | SizerFlag::Right, 8);
 	main_sizer.add_sizer(&buttons_sizer, 0, SizerFlag::Expand | SizerFlag::All, 8);
 	panel.set_sizer(main_sizer, true);
 	let dialog_sizer = BoxSizer::builder(Orientation::Vertical).build();
@@ -467,7 +463,7 @@ fn prompt_for_media(
 	let media_list_title = media_list;
 	let update_title = move || {
 		if media_list_title.get_selection().is_some() {
-			let count = desc_text_title.get_value().trim().chars().count();
+			let count = desc_text_title.value().trim().chars().count();
 			let remaining = if count <= max_desc_chars {
 				format!("{} remaining", max_desc_chars - count)
 			} else {
@@ -483,14 +479,14 @@ fn prompt_for_media(
 		media_list.set_selection(0, true);
 		remove_button.enable(true);
 		desc_label.enable(true);
-		desc_text.enable(true);
+		desc_text.panel().enable(true);
 		let first_desc = items.borrow().first().and_then(|media| media.description.clone()).unwrap_or_default();
 		desc_text.change_value(&first_desc);
 	}
 	if items.borrow().is_empty() {
 		remove_button.enable(false);
 		desc_label.enable(false);
-		desc_text.enable(false);
+		desc_text.panel().enable(false);
 	}
 	update_title();
 
@@ -528,7 +524,7 @@ fn prompt_for_media(
 					}
 					remove_button_add.enable(true);
 					desc_label_add.enable(true);
-					desc_text_add.enable(true);
+					desc_text_add.panel().enable(true);
 					desc_text_add.change_value("");
 				}
 				update_title_add();
@@ -567,7 +563,7 @@ fn prompt_for_media(
 		desc_text_remove.change_value(next_desc.as_deref().unwrap_or(""));
 		if media_list_remove.get_selection().is_none() {
 			desc_label_remove.enable(false);
-			desc_text_remove.enable(false);
+			desc_text_remove.panel().enable(false);
 		}
 		update_title_remove();
 	});
@@ -591,13 +587,13 @@ fn prompt_for_media(
 		};
 		if let Some(desc) = selected_desc {
 			desc_label_select.enable(true);
-			desc_text_select.enable(true);
+			desc_text_select.panel().enable(true);
 			desc_text_select.change_value(desc.as_deref().unwrap_or(""));
 			remove_button_select.enable(true);
 		} else {
 			desc_text_select.change_value("");
 			desc_label_select.enable(false);
-			desc_text_select.enable(false);
+			desc_text_select.panel().enable(false);
 			remove_button_select.enable(false);
 		}
 		update_title_select();
@@ -605,14 +601,13 @@ fn prompt_for_media(
 	let items_desc = items.clone();
 	let media_list_desc = media_list_select;
 	let update_title_desc = update_title;
-	desc_text_select.on_text_changed(move |_| {
-		spell_check::text_changed(&desc_text_select);
+	desc_text_select.on_text_changed(move || {
 		let selection = media_list_desc.get_selection().map(|sel| sel as usize);
 		let mut items = items_desc.borrow_mut();
 		if let Some(index) = selection
 			&& index < items.len()
 		{
-			let value = desc_text_select.get_value();
+			let value = desc_text_select.value();
 			let trimmed = value.trim();
 			if trimmed.chars().count() > max_desc_chars {
 				bell();
@@ -654,7 +649,6 @@ fn prompt_for_media(
 
 	dialog.centre();
 	let result = dialog.show_modal();
-	spell_check::detach(&desc_text);
 	let media = (items.borrow().clone(), sensitive_checkbox.get_value());
 	dialog.destroy();
 	(result == ID_OK).then_some(media)
@@ -927,17 +921,15 @@ pub fn prompt_for_compose(
 		main_sizer.add(&quote_text, 0, SizerFlag::Expand | SizerFlag::Left | SizerFlag::Right, 8);
 	}
 	let content_label = StaticText::builder(&panel).with_label("&What's on your mind?").build();
-	let content_text = TextCtrl::builder(&panel).with_style(TextCtrlStyle::MultiLine).build();
-	spell_check::install(&content_text, spell_check::announcer(&panel));
+	let content_text = TextBox::new(&panel, "What's on your mind?");
 	// Only for sighted users: focus stays in the text, and the highlighted suggestion is spoken.
 	let mention_list = ListBox::builder(&panel).build();
 	mention_list.set_min_size(Size::new(-1, 120));
 	let cw_checkbox = CheckBox::builder(&panel).with_label("&Content warning").build();
 	let cw_label = StaticText::builder(&panel).with_label("Warning text:").build();
-	let cw_text = TextCtrl::builder(&panel).build();
-	spell_check::install(&cw_text, spell_check::announcer(&panel));
+	let cw_text = TextBox::single_line(&panel, "Warning text");
 	cw_label.show(false);
-	cw_text.show(false);
+	cw_text.panel().show(false);
 	let content_type_label = StaticText::builder(&panel).with_label("Content &type:").build();
 	let content_type_options = [
 		("Default".to_string(), None),
@@ -991,11 +983,11 @@ pub fn prompt_for_compose(
 	button_sizer.add(&ok_button, 0, SizerFlag::Right, 8);
 	button_sizer.add(&cancel_button, 0, SizerFlag::Right, 8);
 	main_sizer.add(&content_label, 0, SizerFlag::Expand | SizerFlag::All, 8);
-	main_sizer.add(&content_text, 1, SizerFlag::Expand | SizerFlag::Left | SizerFlag::Right, 8);
+	main_sizer.add(&content_text.panel(), 1, SizerFlag::Expand | SizerFlag::Left | SizerFlag::Right, 8);
 	main_sizer.add(&mention_list, 0, SizerFlag::Expand | SizerFlag::Left | SizerFlag::Right | SizerFlag::Top, 8);
 	main_sizer.add(&cw_checkbox, 0, SizerFlag::Expand | SizerFlag::All, 8);
 	main_sizer.add(&cw_label, 0, SizerFlag::Expand | SizerFlag::Left | SizerFlag::Right, 8);
-	main_sizer.add(&cw_text, 0, SizerFlag::Expand | SizerFlag::Left | SizerFlag::Right, 8);
+	main_sizer.add(&cw_text.panel(), 0, SizerFlag::Expand | SizerFlag::Left | SizerFlag::Right, 8);
 	main_sizer.add_sizer(&visibility_sizer, 0, SizerFlag::Expand | SizerFlag::All, 8);
 	main_sizer.add_sizer(&content_type_sizer, 0, SizerFlag::Expand | SizerFlag::All, 8);
 	main_sizer.add_sizer(&language_sizer, 0, SizerFlag::Expand | SizerFlag::All, 8);
@@ -1099,7 +1091,7 @@ pub fn prompt_for_compose(
 	cw_checkbox.on_toggled(move |event| {
 		let checked = event.is_checked();
 		cw_label_toggle.show(checked);
-		cw_text_toggle.show(checked);
+		cw_text_toggle.panel().show(checked);
 		if !checked {
 			cw_text_toggle.set_value("");
 		}
@@ -1113,30 +1105,27 @@ pub fn prompt_for_compose(
 	let dialog_title = dialog;
 	let title_prefix_update = title_prefix.clone();
 	let update_title = move || {
-		let text = content_text_title.get_value();
+		let text = content_text_title.value();
 		let char_count = text.chars().count();
 		dialog_title.set_label(&format!("{title_prefix_update} - {char_count} of {max_chars} characters"));
 	};
 	update_title();
 	let update_title_on_change = update_title;
 	let mentions_changed = mentions.clone();
-	content_text.on_text_changed(move |_| {
-		let current = content_text.get_value();
+	content_text.on_text_changed(move || {
+		let current = content_text.value();
 		if current.chars().count() > max_chars {
 			bell();
 		}
 		update_title_on_change();
-		spell_check::text_changed(&content_text);
 		mentions_changed.refresh();
 	});
-	spell_check::refresh(&content_text);
-	cw_text.on_text_changed(move |_| spell_check::text_changed(&cw_text));
 	if let Some(cw) = initial_cw.as_deref().map(str::trim)
 		&& !cw.is_empty()
 	{
 		cw_checkbox.set_value(true);
 		cw_label.show(true);
-		cw_text.show(true);
+		cw_text.panel().show(true);
 		cw_text.set_value(cw);
 	}
 	if config.show_schedule_controls {
@@ -1146,7 +1135,7 @@ pub fn prompt_for_compose(
 	let content_text_ok = content_text;
 	let title_prefix_ok = title_prefix.clone();
 	ok_button.on_click(move |_| {
-		let content = content_text_ok.get_value();
+		let content = content_text_ok.value();
 		let char_count = content.trim().chars().count();
 		if char_count > max_chars {
 			show_warning(
@@ -1174,7 +1163,7 @@ pub fn prompt_for_compose(
 			&& !key_event.alt_down()
 			&& !key_event.meta_down()
 		{
-			let content = content_text_enter.get_value();
+			let content = content_text_enter.value();
 			let char_count = content.trim().chars().count();
 			if char_count > max_chars {
 				show_warning(
@@ -1193,44 +1182,35 @@ pub fn prompt_for_compose(
 	let dialog_enter = dialog;
 	let content_text_enter = content_text;
 	let title_prefix_enter = title_prefix;
-	content_text.on_key_down(move |event| {
-		if let WindowEventData::Keyboard(ref key_event) = event {
-			let key = key_event.get_key_code();
-			let should_submit =
-				enter_to_send && key == Some(keys::RETURN) && !key_event.shift_down() && !key_event.control_down();
-			if should_submit {
-				let content = content_text_enter.get_value();
-				let char_count = content.trim().chars().count();
-				if char_count > max_chars {
-					show_warning(
-						&dialog_enter,
-						format!("Post is {char_count} characters, which exceeds the {max_chars} character limit."),
-						&title_prefix_enter,
-					);
-				} else {
-					dialog_enter.end_modal(ID_OK);
-				}
-				event.skip(false);
-			} else {
-				event.skip(true);
-			}
-		} else {
-			event.skip(true);
+	content_text.on_enter(move || {
+		if !enter_to_send {
+			return false;
 		}
+		let char_count = content_text_enter.value().trim().chars().count();
+		if char_count > max_chars {
+			show_warning(
+				&dialog_enter,
+				format!("Post is {char_count} characters, which exceeds the {max_chars} character limit."),
+				&title_prefix_enter,
+			);
+		} else {
+			dialog_enter.end_modal(ID_OK);
+		}
+		true
 	});
 	dialog.centre();
 	content_text.set_focus();
 	#[cfg(target_os = "macos")]
-	crate::ui::mac_focus::open_on(&content_text);
+	crate::ui::mac_focus::open_on(&content_text.panel());
 	if !initial_content.is_empty() {
-		content_text.set_insertion_point_end();
+		content_text.set_caret_to_end();
 	}
 	let unsent = {
 		let media_items = media_items.clone();
 		let poll_state = poll_state.clone();
 		move || {
-			let cw = if cw_checkbox.get_value() { cw_text.get_value() } else { String::new() };
-			content_text.get_value().trim() != initial_content.trim()
+			let cw = if cw_checkbox.get_value() { cw_text.value() } else { String::new() };
+			content_text.value().trim() != initial_content.trim()
 				|| cw.trim() != initial_cw.as_deref().unwrap_or_default().trim()
 				|| *media_items.borrow() != opened_media
 				|| *poll_state.borrow() != opened_poll
@@ -1263,19 +1243,17 @@ pub fn prompt_for_compose(
 		});
 	}
 	let result = dialog.show_modal();
-	spell_check::detach(&content_text);
-	spell_check::detach(&cw_text);
 	mention_timer.stop();
 	if result != ID_OK {
 		dialog.destroy();
 		return None;
 	}
-	let content = content_text.get_value();
+	let content = content_text.value();
 	let trimmed = content.trim();
 	let visibility_idx = visibility_choice.get_selection().unwrap_or(0) as usize;
 	let visibility = PostVisibility::all().get(visibility_idx).copied().unwrap_or(PostVisibility::Public);
 	let spoiler_text = if cw_checkbox.get_value() {
-		let text = cw_text.get_value();
+		let text = cw_text.value();
 		let trimmed = text.trim();
 		if trimmed.is_empty() { None } else { Some(trimmed.to_string()) }
 	} else {

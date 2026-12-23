@@ -3,7 +3,7 @@
 
 use std::{rc::Rc, sync::Arc};
 
-use wordsmith::completion::{Completer, Detail, Pool, Search, Speech, Suggestion, Trigger};
+use wordsmith::completion::{Completer, Detail, Field, Pool, Search, Speech, Suggestion, Trigger};
 use wxdragon::prelude::*;
 
 use crate::{
@@ -152,7 +152,7 @@ fn speak(text: &str, how: Speech) {
 pub fn completer(
 	dialog: Dialog,
 	panel: Panel,
-	field: TextCtrl,
+	field: impl Field + 'static,
 	list: ListBox,
 	source: SuggestionSource,
 ) -> (Completer, Timer<Dialog>) {

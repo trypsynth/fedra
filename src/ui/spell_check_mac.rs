@@ -11,12 +11,10 @@ use wxdragon::prelude::*;
 
 /// Whether this platform has a spell checker to offer the options dialog.
 pub const AVAILABLE: bool = true;
-/// The screen reader says a word is misspelled itself, as its verbosity settings ask, so there's no option for it.
-pub const CAN_ANNOUNCE: bool = false;
 /// What the language choice calls the spell checker's own pick.
 pub const DEFAULT_LANGUAGE_NAME: &str = "Automatic by language";
-/// The key that goes to the next mistake, as the options dialog names it.
-pub const NEXT_MISTAKE_KEY: &str = "Command+Semicolon";
+/// How to get at the mistakes, as the options dialog says it.
+pub const HOW_TO_FIX: &str = "Command+Semicolon goes to the next mistake";
 
 thread_local! {
 	static ENABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -53,7 +51,7 @@ pub fn languages() -> Vec<(String, String)> {
 }
 
 /// `language` is a tag from [`languages`], or empty for the spell checker to tell the language from the text.
-pub fn configure(enabled: bool, _announce: bool, language: &str) {
+pub fn configure(enabled: bool, language: &str) {
 	ENABLED.set(enabled);
 	unsafe {
 		let checker = spell_checker();
@@ -65,14 +63,7 @@ pub fn configure(enabled: bool, _announce: bool, language: &str) {
 		};
 		let _: () = msg_send![checker, setAutomaticallyIdentifiesLanguages: !chosen];
 	}
-	FIELDS.with_borrow(|fields| fields.iter().for_each(apply));
-}
-
-/// A hidden label, kept so callers match the Windows build. Messages go through [`crate::speech`] here.
-pub fn announcer(parent: &impl WxWidget) -> StaticText {
-	let label = StaticText::builder(parent).with_label("").with_size(Size::new(0, 0)).build();
-	label.show(false);
-	label
+	FIELDS.with_borrow(|fields| fields.iter().filter(|field| field.is_valid()).for_each(apply));
 }
 
 /// The text view that edits `field`: its own for a multi-line box, or the window's shared one while a single-line
@@ -109,14 +100,12 @@ fn set_checking(view: *mut AnyObject, on: bool) {
 	}
 }
 
-#[allow(clippy::trivially_copy_pass_by_ref, reason = "the same signature as the Windows version")]
-pub const fn text_changed(_field: &TextCtrl) {}
-
-#[allow(clippy::trivially_copy_pass_by_ref, reason = "the same signature as the Windows version")]
-pub const fn refresh(_field: &TextCtrl) {}
-
-pub fn install(field: &TextCtrl, _announcer: StaticText) {
-	FIELDS.with_borrow_mut(|fields| fields.push(*field));
+/// Starts checking `field`, until it's destroyed.
+pub fn install(field: &TextCtrl) {
+	FIELDS.with_borrow_mut(|fields| {
+		fields.retain(WxWidget::is_valid);
+		fields.push(*field);
+	});
 	apply(field);
 	let target = *field;
 	field.bind_internal(EventType::KEY_DOWN, move |event| {
@@ -149,12 +138,6 @@ pub fn install(field: &TextCtrl, _announcer: StaticText) {
 		}
 		event.skip(true);
 	});
-}
-
-/// Stops checking `field`, so nothing reaches it once its dialog is closing.
-pub fn detach(field: &TextCtrl) {
-	let handle = field.handle_ptr();
-	FIELDS.with_borrow_mut(|fields| fields.retain(|watched| watched.handle_ptr() != handle));
 }
 
 /// Selects the next misspelled word after the caret in `field`, wrapping to the first, for the screen reader to read.

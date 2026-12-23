@@ -33,14 +33,15 @@ sys-locale = "0.3.2"
 tracing = "0.1.44"
 tungstenite = { version = "0.30.0", features = ["rustls-tls-native-roots"] }
 url = "2.5.8"
-wordsmith = "0.1.0"
+# From git until AccessKit releases its support for spelling errors, which wordsmith needs.
+wordsmith = { git = "https://github.com/accessware/wordsmith", rev = "022de53425be2b43468a344dc41a5911a9152e1c", features = ["spelling"] }
 wx-utils = { version = "0.5.3", features = ["global-hotkeys", "shortcuts", "tasks", "tray"] }
 wxdragon = { version = "0.9.25", default-features = false, features = ["webview"] }
 
 [target.'cfg(windows)'.dependencies]
 accesskit_windows = "0.35.1"
 prismer = { version = "0.1.5", features = ["static"] }
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Accessibility", "Win32_UI_Controls", "Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Accessibility", "Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 doorbell = "0.1.2"
