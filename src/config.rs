@@ -130,6 +130,9 @@ pub struct Config {
 	legacy_saved_selected_post_id: Option<String>,
 	#[serde(default)]
 	pub saved_window_hidden: bool,
+	/// Whether the Linux `AppImage` has asked how to set itself up. Unset after Cancel, so it asks again next time.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub linux_setup_done: bool,
 	#[serde(default = "default_spell_check")]
 	pub spell_check: bool,
 	/// A spell checker language tag, such as `en-GB`. Empty means the Windows language.
@@ -791,6 +794,19 @@ impl GlobalAction {
 			.collect()
 	}
 
+	/// The ones this platform can register. Linux has only the window hotkey: a screen reader there reads what an app
+	/// announces only while that app is in front, so moving through posts from elsewhere would go unheard. macOS has
+	/// none.
+	pub fn available() -> Vec<Self> {
+		if cfg!(windows) {
+			Self::all()
+		} else if cfg!(target_os = "linux") {
+			vec![Self::ToggleWindow]
+		} else {
+			Vec::new()
+		}
+	}
+
 	pub const fn display_name(self) -> &'static str {
 		match self {
 			Self::ToggleWindow => "Show or hide window",
@@ -1285,6 +1301,7 @@ impl Default for Config {
 			legacy_saved_active_timeline: None,
 			legacy_saved_selected_post_id: None,
 			saved_window_hidden: false,
+			linux_setup_done: false,
 		}
 	}
 }

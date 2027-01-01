@@ -24,6 +24,7 @@ impl TextBox {
 		Self::create(TextCtrl::builder(parent).build())
 	}
 
+	#[allow(clippy::missing_const_for_fn, reason = "installing the spell checker on macOS isn't const")]
 	fn create(control: TextCtrl) -> Self {
 		spell_check::install(&control);
 		Self(control)

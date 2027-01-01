@@ -38,10 +38,10 @@ impl ModeShortcutsModel {
 impl ShortcutModel for ModeShortcutsModel {
 	type Action = Action;
 
-	/// Global shortcuts only exist on Windows, so the tab only shows there.
+	/// The Global tab only shows where there are global shortcuts to list.
 	fn tabs(&self) -> Vec<String> {
 		let mut tabs = vec!["Quick Keys Mode".to_string(), "Normal Mode".to_string()];
-		if cfg!(windows) {
+		if !GlobalAction::available().is_empty() {
 			tabs.push("Global".to_string());
 		}
 		tabs
@@ -57,7 +57,7 @@ impl ShortcutModel for ModeShortcutsModel {
 
 	fn actions(&self, tab: usize) -> Vec<Action> {
 		if tab == GLOBAL_TAB {
-			GlobalAction::all().into_iter().map(Action::Global).collect()
+			GlobalAction::available().into_iter().map(Action::Global).collect()
 		} else {
 			ActionId::all().iter().map(|&action| Action::Local(action)).collect()
 		}

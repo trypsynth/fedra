@@ -95,7 +95,7 @@ pub fn prompt_for_options(frame: &Frame, initial: OptionsDialogResult) -> Option
 		(templates.panel, "Templates"),
 		(filters.panel, "Filters"),
 	];
-	// Global shortcuts only exist on Windows so far.
+	// The global shortcuts this turns on only exist on Windows so far.
 	if cfg!(windows) {
 		tabs.push((invisible.panel, "Invisible Interface"));
 	} else {

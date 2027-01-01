@@ -37,7 +37,7 @@ fn release() -> Result<(), Box<dyn Error>> {
 }
 
 /// Builds the release files, returning the ones to publish.
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 fn package(root: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
 	use shipfitter::{
 		host_arch_suffix,
@@ -46,7 +46,7 @@ fn package(root: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
 
 	cargo_build_release(root, &[])?;
 	let target_dir = root.join("target/release");
-	let exe_path = target_dir.join(if cfg!(windows) { "fedra.exe" } else { "fedra" });
+	let exe_path = target_dir.join("fedra.exe");
 	if !exe_path.exists() {
 		return Err("Executable not found".into());
 	}
@@ -63,11 +63,62 @@ fn package(root: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
 	zip.finish()?;
 	println!("Created zip: {}", zip_path.display());
 	let mut artifacts = vec![zip_path];
-	if cfg!(windows) && inno_setup(&target_dir.join("fedra.iss"))? {
+	if inno_setup(&target_dir.join("fedra.iss"))? {
 		println!("Installer created successfully.");
 		artifacts.push(target_dir.join(format!("fedra_setup-{}.exe", host_arch_suffix())));
 	}
 	Ok(artifacts)
+}
+
+/// A tarball to run from any folder, and an `AppImage`, under the names the updater looks for.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn package(root: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+	use shipfitter::{
+		host_arch_suffix,
+		package::{AppImage, TarGz, cargo_build_release},
+	};
+
+	cargo_build_release(root, &[])?;
+	let target_dir = target_dir(root).join("release");
+	let exe_path = target_dir.join("fedra");
+	if !exe_path.exists() {
+		return Err("Executable not found".into());
+	}
+	println!("Packaging binaries and docs...");
+	let readme_path = target_dir.join("readme.html");
+	let mut files = vec![exe_path.as_path()];
+	if readme_path.exists() {
+		files.push(&readme_path);
+	} else {
+		println!("Warning: readme.html not found, skipping.");
+	}
+	let tarball_path = target_dir.join(format!("fedra-{}.tar.gz", host_arch_suffix()));
+	let mut tarball = TarGz::create(&tarball_path)?;
+	for file in &files {
+		tarball.file(file, &file.file_name().unwrap().to_string_lossy())?;
+	}
+	tarball.finish()?;
+	println!("Created tarball: {}", tarball_path.display());
+	let mut artifacts = vec![tarball_path];
+	// The readme goes beside the executable, where Fedra looks for it.
+	let appimage = AppImage {
+		binaries: &files,
+		desktop_file: &root.join("fedra.desktop"),
+		icon: &root.join("assets/fedra.png"),
+		app_run: None,
+	};
+	let appimage_path = target_dir.join(format!("fedra-{}.AppImage", host_arch_suffix()));
+	if appimage.build(&appimage_path)? {
+		println!("Created AppImage: {}", appimage_path.display());
+		artifacts.push(appimage_path);
+	}
+	Ok(artifacts)
+}
+
+/// Where Cargo builds to, which `CARGO_TARGET_DIR` can move out of the source tree, as when building in a container.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn target_dir(root: &Path) -> PathBuf {
+	env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), |dir| root.join(dir))
 }
 
 /// A DMG for each architecture, the one the updater looks for on that Mac.

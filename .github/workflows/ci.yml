@@ -95,3 +95,50 @@ jobs:
         run: cargo test --workspace
         env:
           WXWIDGETS_DIR: ${{ github.workspace }}/wxWidgets
+  test-linux:
+    name: Tests and clippy (Linux)
+    # The image the release builds on, so these test what ships.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          components: clippy
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build libgtk-3-dev libwebkit2gtk-4.1-dev libasound2-dev \
+            libpng-dev libjpeg-dev libtiff-dev libexpat1-dev libgl1-mesa-dev libglu1-mesa-dev \
+            libxkbcommon-dev libwayland-dev libxtst-dev libsm-dev libice-dev
+      # See the Windows job for why wxWidgets has these caches of its own.
+      - name: Find the locked wxdragon-sys
+        id: wxdragon
+        run: echo "hash=$(awk '/^name = "wxdragon-sys"/{f=1} f&&/^$/{exit} f' Cargo.lock | grep -E '^(version|source|checksum) ' | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Cache wxWidgets source
+        uses: actions/cache@v6
+        with:
+          path: wxWidgets
+          key: wxwidgets-src-${{ steps.wxdragon.outputs.hash }}
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          key: wx-${{ steps.wxdragon.outputs.hash }}
+      - name: Cache wxWidgets build
+        uses: actions/cache@v6
+        with:
+          path: |
+            target/debug/wxwidgets_cmake_build
+            target/debug/wxdragon_sys_cmake_build
+          key: wx-cmake-${{ runner.os }}-${{ steps.wxdragon.outputs.hash }}
+      - name: Rebuild wxdragon-sys if its CMake output is missing
+        run: test -d target/debug/wxwidgets_cmake_build || cargo clean -p wxdragon-sys
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+        env:
+          WXWIDGETS_DIR: ${{ github.workspace }}/wxWidgets
+      - name: Run tests
+        run: cargo test --workspace
+        env:
+          WXWIDGETS_DIR: ${{ github.workspace }}/wxWidgets

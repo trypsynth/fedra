@@ -73,7 +73,39 @@ mod system {
 	}
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+mod system {
+	use std::{ffi::CStr, ptr, sync::LazyLock};
+
+	use chrono::{DateTime, Local};
+
+	/// Whether the user's locale writes times with a 24 hour clock.
+	static IS_24_HOUR: LazyLock<Option<bool>> = LazyLock::new(|| {
+		// A locale of its own rather than the process's, which GTK may not have set yet.
+		let locale = unsafe { libc::newlocale(libc::LC_TIME_MASK, c"".as_ptr(), ptr::null_mut()) };
+		if locale.is_null() {
+			return None;
+		}
+		let format = unsafe { CStr::from_ptr(libc::nl_langinfo_l(libc::T_FMT, locale)) }.to_string_lossy().into_owned();
+		unsafe { libc::freelocale(locale) };
+		Some(is_24_hour(&format))
+	});
+
+	/// Whether the `strftime` format `format` has a 24 hour clock: `%r`, `%I` and `%l` are the 12 hour ones, perhaps
+	/// with a flag such as the `-` of `%-I`.
+	pub(super) fn is_24_hour(format: &str) -> bool {
+		!format
+			.split('%')
+			.skip(1)
+			.any(|spec| spec.trim_start_matches(['-', '_', '0', '^', '#', 'E', 'O']).starts_with(['r', 'I', 'l']))
+	}
+
+	pub fn time_of_day(when: DateTime<Local>) -> Option<String> {
+		(*IS_24_HOUR)?.then(|| when.format("%H:%M").to_string())
+	}
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 mod system {
 	use chrono::{DateTime, Local};
 
@@ -90,6 +122,17 @@ mod tests {
 
 	fn at(hour: u32, minute: u32) -> DateTime<Local> {
 		Local.with_ymd_and_hms(2026, 9, 17, hour, minute, 0).single().expect("a real local time")
+	}
+
+	#[cfg(target_os = "linux")]
+	#[test]
+	fn a_locale_format_says_which_clock_it_has() {
+		for format in ["%r", "%I:%M:%S %p", "%-I:%M:%S %p", "%l:%M:%S %P"] {
+			assert!(!system::is_24_hour(format), "{format}");
+		}
+		for format in ["%T", "%H:%M:%S", "%H.%M.%S", "%k:%M:%S"] {
+			assert!(system::is_24_hour(format), "{format}");
+		}
 	}
 
 	#[test]

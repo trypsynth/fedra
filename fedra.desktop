@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Fedra
+GenericName=Mastodon Client
+Comment=Lightweight, fast, and accessible Mastodon client
+Exec=fedra
+Icon=fedra
+Terminal=false
+Categories=Network;InstantMessaging;GTK;
+Keywords=mastodon;fediverse;social;toot;accessibility;screen-reader;
+StartupNotify=true
