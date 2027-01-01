@@ -8,7 +8,7 @@ use super::{
 	selection::{foreign_url, get_selected_entry, get_selected_status},
 };
 use crate::{
-	AppState,
+	AppState, PendingPost, PostOperation,
 	config::ContentWarningDisplay,
 	html,
 	mastodon::{MastodonClient, Status, StatusAction, friendly_time_local},
@@ -18,7 +18,7 @@ use crate::{
 	ui::{dialogs, timeline_view::list_index_to_entry_index},
 };
 
-pub(super) fn post_result_to_data(post: dialogs::PostResult, quoted_status_id: Option<String>) -> network::PostData {
+fn post_result_to_data(post: dialogs::PostResult, quoted_status_id: Option<String>) -> network::PostData {
 	network::PostData {
 		content: post.content,
 		visibility: post.visibility.as_api_str().to_string(),
@@ -126,41 +126,48 @@ pub fn run_edit_post_dialog(ctx: &mut UiCommandContext<'_>, target: &Status, sou
 	let poll_limits = state.poll_limits.clone();
 	let mention_source = dialogs::SuggestionSource::from_state(state);
 	let shown_target = target.clone();
-	let target_id = target.id.clone();
-	deferred::dialog_some(
-		ctx,
-		move |frame| {
-			dialogs::prompt_for_edit(
-				frame,
-				&shown_target,
-				source_text.as_deref(),
-				max_post_chars,
-				max_media_description_chars,
-				&poll_limits,
-				compose_prefs,
-				mention_source,
-			)
-		},
-		move |ctx, (edit, config)| send_edit(ctx, target_id, edit, config),
-	);
+	compose(ctx, PostOperation::Edit { status_id: target.id.clone() }, move |frame| {
+		dialogs::prompt_for_edit(
+			frame,
+			&shown_target,
+			source_text.as_deref(),
+			max_post_chars,
+			max_media_description_chars,
+			&poll_limits,
+			compose_prefs,
+			mention_source,
+		)
+	});
 }
 
-fn send_edit(
-	ctx: &mut UiCommandContext<'_>,
-	target_id: String,
-	edit: dialogs::PostResult,
-	config: dialogs::ComposeDialogConfig,
+/// Opens a dialog to write a post in, then sends what's written as `operation` says.
+pub(super) fn compose(
+	ctx: &UiCommandContext<'_>,
+	operation: PostOperation,
+	show: impl FnOnce(&Frame) -> Option<(dialogs::PostResult, dialogs::ComposeDialogConfig)> + 'static,
 ) {
+	deferred::dialog_some(ctx, show, move |ctx, (last_result, config)| {
+		send(ctx, PendingPost { config, operation, last_result });
+	});
+}
+
+fn send(ctx: &mut UiCommandContext<'_>, post: PendingPost) {
 	let Some(requests) = ctx.requests() else {
 		ctx.live_region.announce("Network not available");
 		return;
 	};
-	ctx.state.pending_post = Some(crate::PendingPost {
-		config,
-		operation: crate::PostOperation::Edit { status_id: target_id.clone() },
-		last_result: edit.clone(),
-	});
-	statuses::edit(&requests, target_id, status_edit(edit));
+	let (operation, result) = (post.operation.clone(), post.last_result.clone());
+	let id = ctx.state.keep_pending_post(post);
+	match operation {
+		PostOperation::NewPost => statuses::post(&requests, id, post_result_to_data(result, None)),
+		PostOperation::Quote { quoted_status_id } => {
+			statuses::post(&requests, id, post_result_to_data(result, Some(quoted_status_id)));
+		}
+		PostOperation::Reply { target } => {
+			statuses::reply(&requests, id, target, post_result_to_data(result, None));
+		}
+		PostOperation::Edit { status_id } => statuses::edit(&requests, id, status_id, status_edit(result)),
+	}
 }
 
 pub(super) fn new_post(ctx: &mut UiCommandContext<'_>) {
@@ -190,34 +197,17 @@ pub(super) fn new_post(ctx: &mut UiCommandContext<'_>) {
 	};
 	let max_media_description_chars = state.max_media_description_chars;
 	let mention_source = dialogs::SuggestionSource::from_state(state);
-	deferred::dialog_some(
-		ctx,
-		move |frame| {
-			dialogs::prompt_for_post(
-				frame,
-				max_post_chars,
-				max_media_description_chars,
-				&poll_limits,
-				compose_prefs,
-				default_visibility,
-				mention_source,
-			)
-		},
-		|ctx, (post, config)| {
-			let Some(requests) = ctx.requests() else {
-				ctx.live_region.announce("Network not available");
-				return;
-			};
-			let state = &mut *ctx.state;
-			state.pending_thread_continuation = post.continue_thread;
-			state.pending_post = Some(crate::PendingPost {
-				config,
-				operation: crate::PostOperation::NewPost,
-				last_result: post.clone(),
-			});
-			statuses::post(&requests, post_result_to_data(post, None));
-		},
-	);
+	compose(ctx, PostOperation::NewPost, move |frame| {
+		dialogs::prompt_for_post(
+			frame,
+			max_post_chars,
+			max_media_description_chars,
+			&poll_limits,
+			compose_prefs,
+			default_visibility,
+			mention_source,
+		)
+	});
 }
 
 pub(super) fn continue_thread(ctx: &mut UiCommandContext<'_>, mut status: Box<Status>) {
@@ -230,38 +220,20 @@ pub(super) fn continue_thread(ctx: &mut UiCommandContext<'_>, mut status: Box<St
 	let poll_limits = state.poll_limits.clone();
 	let self_acct = state.active_account().and_then(|account| account.acct.clone());
 	let mention_source = dialogs::SuggestionSource::from_state(state);
-	let status_id = status.id.clone();
-	deferred::dialog_some(
-		ctx,
-		move |frame| {
-			dialogs::prompt_for_reply(
-				frame,
-				&status,
-				max_post_chars,
-				max_media_description_chars,
-				&poll_limits,
-				true,
-				self_acct.as_deref(),
-				compose_prefs,
-				true,
-				mention_source,
-			)
-		},
-		move |ctx, (reply, config)| {
-			let Some(requests) = ctx.requests() else {
-				ctx.live_region.announce("Network not available");
-				return;
-			};
-			let state = &mut *ctx.state;
-			state.pending_thread_continuation = reply.continue_thread;
-			state.pending_post = Some(crate::PendingPost {
-				config,
-				operation: crate::PostOperation::Reply { in_reply_to_id: status_id.clone() },
-				last_result: reply.clone(),
-			});
-			statuses::reply(&requests, Target::Id(status_id), post_result_to_data(reply, None));
-		},
-	);
+	compose(ctx, PostOperation::Reply { target: Target::Id(status.id.clone()) }, move |frame| {
+		dialogs::prompt_for_reply(
+			frame,
+			&status,
+			max_post_chars,
+			max_media_description_chars,
+			&poll_limits,
+			true,
+			self_acct.as_deref(),
+			compose_prefs,
+			true,
+			mention_source,
+		)
+	});
 }
 
 pub(super) fn reply(ctx: &mut UiCommandContext<'_>, reply_all: bool) {
@@ -278,38 +250,21 @@ pub(super) fn reply(ctx: &mut UiCommandContext<'_>, reply_all: bool) {
 	let poll_limits = state.poll_limits.clone();
 	let self_acct = state.active_account().and_then(|account| account.acct.clone());
 	let mention_source = dialogs::SuggestionSource::from_state(state);
-	let shown_target = target.clone();
-	deferred::dialog_some(
-		ctx,
-		move |frame| {
-			dialogs::prompt_for_reply(
-				frame,
-				&shown_target,
-				max_post_chars,
-				max_media_description_chars,
-				&poll_limits,
-				reply_all,
-				self_acct.as_deref(),
-				compose_prefs,
-				false,
-				mention_source,
-			)
-		},
-		move |ctx, (reply, config)| {
-			let Some(requests) = ctx.requests() else {
-				ctx.live_region.announce("Network not available");
-				return;
-			};
-			let state = &mut *ctx.state;
-			state.pending_thread_continuation = reply.continue_thread;
-			state.pending_post = Some(crate::PendingPost {
-				config,
-				operation: crate::PostOperation::Reply { in_reply_to_id: target.id.clone() },
-				last_result: reply.clone(),
-			});
-			statuses::reply(&requests, reply_target(state, &target), post_result_to_data(reply, None));
-		},
-	);
+	let operation = PostOperation::Reply { target: reply_target(state, &target) };
+	compose(ctx, operation, move |frame| {
+		dialogs::prompt_for_reply(
+			frame,
+			&target,
+			max_post_chars,
+			max_media_description_chars,
+			&poll_limits,
+			reply_all,
+			self_acct.as_deref(),
+			compose_prefs,
+			false,
+			mention_source,
+		)
+	});
 }
 
 pub(super) fn quote(ctx: &mut UiCommandContext<'_>) {
@@ -345,40 +300,22 @@ pub(super) fn prompt_for_quote(ctx: &mut UiCommandContext<'_>, target: Box<Statu
 		ctx.live_region.announce("You are not allowed to quote this post");
 		return;
 	}
-	let target_id = target.id.clone();
 	let max_post_chars = state.max_post_chars;
 	let max_media_description_chars = state.max_media_description_chars;
 	let poll_limits = state.poll_limits.clone();
 	let compose_prefs = dialogs::ComposePrefs::from_state(state);
 	let mention_source = dialogs::SuggestionSource::from_state(state);
-	deferred::dialog_some(
-		ctx,
-		move |frame| {
-			dialogs::prompt_for_quote(
-				frame,
-				&target,
-				max_post_chars,
-				max_media_description_chars,
-				&poll_limits,
-				compose_prefs,
-				mention_source,
-			)
-		},
-		move |ctx, (post, config)| {
-			let Some(requests) = ctx.requests() else {
-				ctx.live_region.announce("Network not available");
-				return;
-			};
-			let state = &mut *ctx.state;
-			state.pending_thread_continuation = post.continue_thread;
-			state.pending_post = Some(crate::PendingPost {
-				config,
-				operation: crate::PostOperation::Quote { quoted_status_id: target_id.clone() },
-				last_result: post.clone(),
-			});
-			statuses::post(&requests, post_result_to_data(post, Some(target_id)));
-		},
-	);
+	compose(ctx, PostOperation::Quote { quoted_status_id: target.id.clone() }, move |frame| {
+		dialogs::prompt_for_quote(
+			frame,
+			&target,
+			max_post_chars,
+			max_media_description_chars,
+			&poll_limits,
+			compose_prefs,
+			mention_source,
+		)
+	});
 }
 
 pub(super) fn delete_post(ctx: &mut UiCommandContext<'_>) {
@@ -1010,9 +947,8 @@ pub(super) fn view_post(ctx: &mut UiCommandContext<'_>) {
 	);
 }
 
-pub(super) fn recover_draft(ctx: &mut UiCommandContext<'_>) {
+pub(super) fn recover_draft(ctx: &mut UiCommandContext<'_>, pending: PendingPost) {
 	let state = &mut *ctx.state;
-	let Some(pending) = state.pending_post.take() else { return };
 	let mut config = pending.config;
 	config.initial_content = pending.last_result.content;
 	config.initial_cw = pending.last_result.spoiler_text;
@@ -1027,53 +963,16 @@ pub(super) fn recover_draft(ctx: &mut UiCommandContext<'_>) {
 	let mention_source = dialogs::SuggestionSource::from_state(state);
 	let media = pending.last_result.media;
 	let poll = pending.last_result.poll;
-	let operation = pending.operation;
-	deferred::dialog_some(
-		ctx,
-		move |frame| {
-			dialogs::prompt_for_compose(
-				frame,
-				max_post_chars,
-				&poll_limits,
-				compose_prefs,
-				config,
-				media,
-				poll,
-				mention_source,
-			)
-		},
-		move |ctx, (new_post, new_config)| send_recovered_draft(ctx, operation, new_post, new_config),
-	);
-}
-
-fn send_recovered_draft(
-	ctx: &mut UiCommandContext<'_>,
-	operation: crate::PostOperation,
-	new_post: dialogs::PostResult,
-	new_config: dialogs::ComposeDialogConfig,
-) {
-	let Some(requests) = ctx.requests() else {
-		ctx.timeline_list.announce("Network not available");
-		return;
-	};
-	let state = &mut *ctx.state;
-	let quoted_id = match &operation {
-		crate::PostOperation::Quote { quoted_status_id } => Some(quoted_status_id.clone()),
-		_ => None,
-	};
-	match &operation {
-		crate::PostOperation::Reply { in_reply_to_id } => statuses::reply(
-			&requests,
-			Target::Id(in_reply_to_id.clone()),
-			post_result_to_data(new_post.clone(), quoted_id),
-		),
-		crate::PostOperation::Edit { status_id } => {
-			statuses::edit(&requests, status_id.clone(), status_edit(new_post.clone()));
-		}
-		crate::PostOperation::NewPost | crate::PostOperation::Quote { .. } => {
-			statuses::post(&requests, post_result_to_data(new_post.clone(), quoted_id));
-		}
-	}
-	state.pending_thread_continuation = new_post.continue_thread;
-	state.pending_post = Some(crate::PendingPost { config: new_config, operation, last_result: new_post });
+	compose(ctx, pending.operation, move |frame| {
+		dialogs::prompt_for_compose(
+			frame,
+			max_post_chars,
+			&poll_limits,
+			compose_prefs,
+			config,
+			media,
+			poll,
+			mention_source,
+		)
+	});
 }

@@ -36,7 +36,7 @@ use wx_utils::tasks::{sleep, spawn_for};
 use wxdragon::prelude::*;
 
 use crate::{
-	AppState, STATE_BUSY_RETRY, auth,
+	AppState, PendingPost, STATE_BUSY_RETRY, auth,
 	config::{ActionId, AutoloadMode, ShortcutsConfig, SortOrder},
 	mastodon::{Account, MastodonClient, Status},
 	network::Session,
@@ -163,7 +163,7 @@ pub enum UiCommand {
 	FindPrev,
 	AppClosing,
 	ExitApp,
-	RecoverDraft,
+	RecoverDraft(Box<PendingPost>),
 	PollStreamable,
 }
 
@@ -267,7 +267,7 @@ impl UiCommand {
 			Self::FindPrev => "FindPrev",
 			Self::AppClosing => "AppClosing",
 			Self::ExitApp => "ExitApp",
-			Self::RecoverDraft => "RecoverDraft",
+			Self::RecoverDraft(..) => "RecoverDraft",
 			Self::PollStreamable => "PollStreamable",
 		}
 	}
@@ -594,6 +594,6 @@ pub fn handle_ui_command(cmd: UiCommand, ctx: &mut UiCommandContext<'_>) {
 		UiCommand::FindPrev => find::find_prev(ctx),
 		UiCommand::AppClosing => app::app_closing(ctx),
 		UiCommand::ExitApp => app::exit_app(ctx),
-		UiCommand::RecoverDraft => post::recover_draft(ctx),
+		UiCommand::RecoverDraft(post) => post::recover_draft(ctx, *post),
 	}
 }

@@ -61,7 +61,7 @@ use crate::{
 	accounts::{apply_refresh_interval, start_add_account_flow, switch_to_account},
 	config::Config,
 	mastodon::{MastodonClient, PollLimits},
-	network::Session,
+	network::{Session, Target},
 	responses::process_stream_events,
 	timeline::TimelineManager,
 	ui::{
@@ -74,13 +74,15 @@ use crate::{
 	ui_wake::{UiCommandSender, UiWaker},
 };
 
+#[derive(Clone)]
 pub(crate) enum PostOperation {
 	NewPost,
-	Reply { in_reply_to_id: String },
+	Reply { target: Target },
 	Edit { status_id: String },
 	Quote { quoted_status_id: String },
 }
 
+/// A post, reply, or edit that's been written but that the server hasn't accepted yet.
 pub(crate) struct PendingPost {
 	pub config: ui::dialogs::ComposeDialogConfig,
 	pub operation: PostOperation,
@@ -124,10 +126,11 @@ pub(crate) struct AppState {
 	pub(crate) notification_sound: Option<audio::AudioOutput>,
 	pub(crate) refresh_timer: Option<Rc<Timer<Frame>>>,
 	pub(crate) ui_waker: UiWaker,
-	pub(crate) pending_thread_continuation: bool,
 	pub(crate) synced_markers: std::collections::HashMap<&'static str, String>,
 	pub(crate) pending_message_requests: Option<u64>,
-	pub(crate) pending_post: Option<PendingPost>,
+	/// Posts on their way to the server, by the number their request knows them by, so each one that fails is the one reopened.
+	pub(crate) pending_posts: HashMap<u64, PendingPost>,
+	pub(crate) last_pending_post: u64,
 	pub(crate) pending_add_to_list_user: Option<String>,
 }
 
@@ -160,12 +163,19 @@ impl AppState {
 			notification_sound: None,
 			refresh_timer: None,
 			ui_waker,
-			pending_thread_continuation: false,
 			synced_markers: std::collections::HashMap::new(),
 			pending_message_requests: None,
-			pending_post: None,
+			pending_posts: HashMap::new(),
+			last_pending_post: 0,
 			pending_add_to_list_user: None,
 		}
+	}
+
+	/// Keeps `post` until the server answers, and gives back the number to find it by.
+	pub(crate) fn keep_pending_post(&mut self, post: PendingPost) -> u64 {
+		self.last_pending_post += 1;
+		self.pending_posts.insert(self.last_pending_post, post);
+		self.last_pending_post
 	}
 
 	pub(crate) fn session(&self) -> Option<Session> {

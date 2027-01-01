@@ -6,29 +6,37 @@ use super::{
 	timeline_updates::{remove_status_from_timelines, update_poll_in_timelines, update_status_in_timelines},
 };
 use crate::{
-	UiCommand,
+	PendingPost, UiCommand,
 	mastodon::{Poll, PostSubmission, Status, StatusAction, StatusSource, friendly_time_local},
 	network::{self, PostData, StatusEdit, Target, resolve_status, submit},
 	ui::commands::{Requests, run_edit_post_dialog},
 };
 
-/// Publishes or schedules `post`, a new post or a quote.
-pub fn post(requests: &Requests, post: PostData) {
-	requests.request(move |client, token| submit(client, token, &post, None), post_complete);
+/// Publishes or schedules `post`, a new post or a quote, kept as the pending post `id`.
+pub fn post(requests: &Requests, id: u64, post: PostData) {
+	requests.request(
+		move |client, token| submit(client, token, &post, None),
+		move |ctx, result| submitted(ctx, id, &POST, result),
+	);
 }
 
-pub fn reply(requests: &Requests, target: Target, post: PostData) {
-	requests.request(move |client, token| network::reply(client, token, target, &post), replied);
+/// Replies to `target` with `post`, kept as the pending post `id`.
+pub fn reply(requests: &Requests, id: u64, target: Target, post: PostData) {
+	requests.request(
+		move |client, token| network::reply(client, token, target, &post),
+		move |ctx, result| submitted(ctx, id, &REPLY, result),
+	);
 }
 
-pub fn edit(requests: &Requests, status_id: String, changes: StatusEdit) {
+/// Edits a post, with the edit kept as the pending post `id`.
+pub fn edit(requests: &Requests, id: u64, status_id: String, changes: StatusEdit) {
 	requests.request(
 		move |client, token| network::edit(client, token, &status_id, changes),
-		|ctx, result| match result {
-			Ok(status) => edited(ctx, &status),
-			Err(err) => {
-				ctx.announce_failure("Failed to edit", &err);
-				ctx.dispatch(UiCommand::RecoverDraft);
+		move |ctx, result| {
+			let pending = ctx.state.pending_posts.remove(&id);
+			match result {
+				Ok(status) => edited(ctx, &status),
+				Err(err) => send_failed(ctx, pending, "Failed to edit", &err),
 			}
 		},
 	);
@@ -244,50 +252,39 @@ fn source_fetched(ctx: &mut NetworkResponseContext<'_>, mut status: Status, resu
 	run_edit_post_dialog(ctx, &status, source_text);
 }
 
-fn post_complete(ctx: &mut NetworkResponseContext<'_>, result: Result<PostSubmission>) {
+/// What's said about sending a post or a reply.
+struct Wording {
+	published: &'static str,
+	scheduled: &'static str,
+	failure: &'static str,
+}
+
+const POST: Wording = Wording { published: "Posted", scheduled: "Post scheduled for", failure: "Failed to post" };
+
+const REPLY: Wording =
+	Wording { published: "Reply sent", scheduled: "Reply scheduled for", failure: "Failed to reply" };
+
+fn submitted(ctx: &mut NetworkResponseContext<'_>, id: u64, wording: &Wording, result: Result<PostSubmission>) {
+	let pending = ctx.state.pending_posts.remove(&id);
 	match result {
 		Ok(PostSubmission::Published(status)) => {
-			ctx.state.pending_post = None;
-			ctx.announce("Posted");
-			continue_thread_if_pending(ctx, status);
+			ctx.announce(wording.published);
+			if pending.is_some_and(|post| post.last_result.continue_thread) {
+				ctx.dispatch(UiCommand::ContinueThread(status));
+			}
 		}
 		Ok(PostSubmission::Scheduled(scheduled)) => {
-			ctx.state.pending_post = None;
-			ctx.state.pending_thread_continuation = false;
-			ctx.announce(&format!("Post scheduled for {}", friendly_time_local(&scheduled.scheduled_at)));
+			ctx.announce(&format!("{} {}", wording.scheduled, friendly_time_local(&scheduled.scheduled_at)));
 		}
-		Err(err) => {
-			ctx.state.pending_thread_continuation = false;
-			ctx.announce_failure("Failed to post", &err);
-			ctx.dispatch(UiCommand::RecoverDraft);
-		}
+		Err(err) => send_failed(ctx, pending, wording.failure, &err),
 	}
 }
 
-fn replied(ctx: &mut NetworkResponseContext<'_>, result: Result<PostSubmission>) {
-	match result {
-		Ok(PostSubmission::Published(status)) => {
-			ctx.state.pending_post = None;
-			ctx.announce("Reply sent");
-			continue_thread_if_pending(ctx, status);
-		}
-		Ok(PostSubmission::Scheduled(scheduled)) => {
-			ctx.state.pending_post = None;
-			ctx.state.pending_thread_continuation = false;
-			ctx.announce(&format!("Reply scheduled for {}", friendly_time_local(&scheduled.scheduled_at)));
-		}
-		Err(err) => {
-			ctx.state.pending_thread_continuation = false;
-			ctx.announce_failure("Failed to reply", &err);
-			ctx.dispatch(UiCommand::RecoverDraft);
-		}
-	}
-}
-
-fn continue_thread_if_pending(ctx: &mut NetworkResponseContext<'_>, status: Box<Status>) {
-	if ctx.state.pending_thread_continuation {
-		ctx.state.pending_thread_continuation = false;
-		ctx.dispatch(UiCommand::ContinueThread(status));
+/// Says why `pending` didn't go out, then reopens it.
+fn send_failed(ctx: &mut NetworkResponseContext<'_>, pending: Option<PendingPost>, failure: &str, err: &anyhow::Error) {
+	ctx.announce_failure(failure, err);
+	if let Some(post) = pending {
+		ctx.dispatch(UiCommand::RecoverDraft(Box::new(post)));
 	}
 }
 
@@ -298,7 +295,6 @@ fn deleted(ctx: &mut NetworkResponseContext<'_>, status_id: &str) {
 }
 
 fn edited(ctx: &mut NetworkResponseContext<'_>, status: &Status) {
-	ctx.state.pending_post = None;
 	let snapshot = status.clone();
 	update_status_in_timelines(ctx.state, &status.id, |s| *s = snapshot.clone());
 	ctx.refresh_active_timeline();

@@ -12,17 +12,16 @@ use wxdragon::prelude::*;
 
 use super::{
 	UiCommand, UiCommandContext, deferred,
-	post::post_result_to_data,
+	post::compose,
 	selection::{acct_from_mention_link, foreign_url, get_selected_entry, get_selected_status},
 	timeline::{open_timeline, refresh_active_timeline},
 };
 use crate::{
-	html,
+	PostOperation, html,
 	mastodon::{Account, MastodonClient, Status},
 	network::{self, AccountQuery, Session, fetch_tags},
 	responses::{
-		fill_in_profile, followed_tags_fetched, lists, look_up, relationship_updated, spoken_failure, statuses,
-		tags_fetched,
+		fill_in_profile, followed_tags_fetched, lists, look_up, relationship_updated, spoken_failure, tags_fetched,
 	},
 	timeline::{TimelineEntry, TimelineType},
 	ui::{
@@ -662,32 +661,15 @@ pub(super) fn send_direct_message(ctx: &mut UiCommandContext<'_>, account: Accou
 	}
 	let max_media_description_chars = state.max_media_description_chars;
 	let mention_source = dialogs::SuggestionSource::from_state(state);
-	deferred::dialog_some(
-		ctx,
-		move |frame| {
-			dialogs::prompt_for_direct_message(
-				frame,
-				&account,
-				max_post_chars,
-				max_media_description_chars,
-				&poll_limits,
-				compose_prefs,
-				mention_source,
-			)
-		},
-		|ctx, (post, config)| {
-			let Some(requests) = ctx.requests() else {
-				ctx.live_region.announce("Network not available");
-				return;
-			};
-			let state = &mut *ctx.state;
-			state.pending_thread_continuation = post.continue_thread;
-			state.pending_post = Some(crate::PendingPost {
-				config,
-				operation: crate::PostOperation::NewPost,
-				last_result: post.clone(),
-			});
-			statuses::post(&requests, post_result_to_data(post, None));
-		},
-	);
+	compose(ctx, PostOperation::NewPost, move |frame| {
+		dialogs::prompt_for_direct_message(
+			frame,
+			&account,
+			max_post_chars,
+			max_media_description_chars,
+			&poll_limits,
+			compose_prefs,
+			mention_source,
+		)
+	});
 }
