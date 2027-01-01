@@ -7,7 +7,7 @@ use std::{
 };
 
 use anyhow::Result;
-use homeport::Homeport;
+use homeport::{Homeport, Loaded, Store};
 pub use key_chord::KeyChord;
 use logkeeper::Level;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -23,6 +23,9 @@ use crate::{
 const APP_NAME: &str = "Fedra";
 const CONFIG_FILENAME: &str = "config.json";
 const CONFIG_VERSION: u32 = 1;
+
+/// The one store for the config file, since it remembers whether saving over it is safe.
+static STORE: LazyLock<Store> = LazyLock::new(|| home().store(CONFIG_FILENAME));
 
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -89,7 +92,7 @@ pub struct Config {
 	)]
 	pub log_level: Level,
 	/// The old single show/hide hotkey, from before it became the `ToggleWindow` global
-	/// shortcut. Only read so `ConfigStore::load` can carry a customized one over.
+	/// shortcut. Only read so `load` can carry a customized one over.
 	#[serde(default, rename = "hotkey", skip_serializing)]
 	legacy_hotkey: Option<HotkeyConfig>,
 	/// Whether the global shortcuts other than showing and hiding the window are registered.
@@ -117,7 +120,7 @@ pub struct Config {
 	#[serde(default)]
 	pub shortcuts: ShortcutsConfig,
 	// Open timelines used to be saved once for the whole app rather than per
-	// account. These are only read so `ConfigStore::load` can move them onto
+	// account. These are only read so `load` can move them onto
 	// the active account; they're never written back.
 	#[serde(default, rename = "saved_timelines", skip_serializing)]
 	legacy_saved_timelines: Vec<crate::timeline::TimelineType>,
@@ -1134,7 +1137,7 @@ fn deserialize_log_level<'de, D: Deserializer<'de>>(deserializer: D) -> Result<L
 
 /// Read on its own before logging starts, which is before the rest of the config loads, so a config that fails to load is logged.
 pub fn log_level_from_disk() -> Level {
-	let contents = fs::read_to_string(config_path()).unwrap_or_default();
+	let contents = fs::read_to_string(STORE.path()).unwrap_or_default();
 	let config = serde_json::from_str::<Value>(&contents).unwrap_or_default();
 	config.get("log_level").and_then(Value::as_str).and_then(|name| name.parse().ok()).unwrap_or(DEFAULT_LOG_LEVEL)
 }
@@ -1313,7 +1316,7 @@ pub struct Account {
 	/// The post selected in each open timeline, to go back to next session.
 	#[serde(default)]
 	pub saved_positions: Vec<SavedPosition>,
-	/// From when only the active timeline's post was saved. Only read so `ConfigStore::load` can move it into `saved_positions`.
+	/// From when only the active timeline's post was saved. Only read so `load` can move it into `saved_positions`.
 	#[serde(default, rename = "saved_selected_post_id", skip_serializing)]
 	legacy_selected_post_id: Option<String>,
 	#[serde(default)]
@@ -1382,56 +1385,44 @@ impl Account {
 	}
 }
 
-pub struct ConfigStore {
-	path: PathBuf,
+/// Reads the saved config, which Fedra does once, as it starts. When there's one that can't be used, it's the defaults
+/// and what to tell the user, whose accounts would otherwise be gone without a word.
+pub fn load() -> (Config, Option<String>) {
+	read(&STORE)
 }
 
-impl ConfigStore {
-	pub fn new() -> Self {
-		Self { path: config_path() }
-	}
-
-	pub fn load(&self) -> Config {
-		let contents = match fs::read_to_string(&self.path) {
-			Ok(contents) => contents,
-			Err(e) => {
-				tracing::info!(path = %self.path.display(), error = %e, "no config to load, so starting fresh");
-				return Config::default();
-			}
-		};
-		match serde_json::from_str::<Config>(&contents) {
-			Ok(config) => {
-				tracing::info!(accounts = config.accounts.len(), "loaded config");
-				return config.migrate_legacy_timelines().migrate_selected_post().migrate_legacy_hotkey();
-			}
-			Err(e) => tracing::error!(error = %e, "config is unreadable, so it's moved aside and Fedra starts fresh"),
-		}
-		// Move it aside so the next save can't destroy the user's accounts and tokens.
-		let backup = self.path.with_extension("json.bak");
-		if let Err(e) = fs::rename(&self.path, &backup) {
-			tracing::error!(error = %e, backup = %backup.display(), "couldn't move the unreadable config aside");
-		}
-		Config::default()
-	}
-
-	pub fn save(&self, config: &Config) -> Result<()> {
-		if let Some(parent) = self.path.parent() {
-			fs::create_dir_all(parent)?;
-		}
-		let contents = serde_json::to_string_pretty(config)?;
-		// Write then rename, so a crash mid-save can't leave a truncated config behind.
-		let tmp = self.path.with_extension("json.tmp");
-		fs::write(&tmp, contents)?;
-		fs::rename(&tmp, &self.path)?;
-		tracing::debug!("saved config");
-		Ok(())
-	}
+pub fn save(config: &Config) -> Result<()> {
+	STORE.save(&serde_json::to_string_pretty(config)?)?;
+	tracing::debug!("saved config");
+	Ok(())
 }
 
-impl Default for ConfigStore {
-	fn default() -> Self {
-		Self::new()
-	}
+fn read(store: &Store) -> (Config, Option<String>) {
+	let problem = match store.load(|text| serde_json::from_str::<Config>(text)) {
+		Loaded::Loaded(config) => {
+			tracing::info!(accounts = config.accounts.len(), "loaded config");
+			return (config.migrate_legacy_timelines().migrate_selected_post().migrate_legacy_hotkey(), None);
+		}
+		Loaded::Missing => {
+			tracing::info!(path = %store.path().display(), "no config to load, so starting fresh");
+			return (Config::default(), None);
+		}
+		Loaded::SetAside { error, path } => {
+			tracing::error!(%error, aside = %path.display(), "couldn't understand the config, so it's moved aside and Fedra starts fresh");
+			format!(
+				"Fedra couldn't read its settings, so it's starting without your accounts. Your old settings are now in {}.\n\n{error}",
+				path.display()
+			)
+		}
+		Loaded::Unreadable(error) => {
+			tracing::error!(%error, path = %store.path().display(), "couldn't read the config, so nothing is saved until the next start");
+			format!(
+				"Fedra couldn't read its settings in {}, so it's starting without your accounts. They should be back if you restart Fedra once it can read the file. Until then, it won't save anything you change.\n\n{error}",
+				store.path().display()
+			)
+		}
+	};
+	(Config::default(), Some(problem))
 }
 
 /// How Fedra was installed, which decides where its config and resources are.
@@ -1443,10 +1434,6 @@ pub fn home() -> &'static Homeport {
 /// The config folder, created if it doesn't exist yet.
 pub fn config_dir() -> PathBuf {
 	home().create_config_dir().unwrap_or_else(|_| home().config_dir())
-}
-
-fn config_path() -> PathBuf {
-	config_dir().join(CONFIG_FILENAME)
 }
 
 fn new_account_id() -> String {
@@ -1507,6 +1494,30 @@ mod tests {
 		let loaded: Config = serde_json::from_value(saved).unwrap();
 		assert_eq!(loaded.unsent_posts.len(), 1);
 		assert_eq!(format!("{:?}", loaded.unsent_posts[0]), format!("{post:?}"));
+	}
+
+	#[test]
+	fn a_config_that_cannot_be_used_is_reported_and_kept() {
+		let dir = std::env::temp_dir().join(format!("fedra-config-{}", std::process::id()));
+		let _ = fs::remove_dir_all(&dir);
+		fs::create_dir_all(&dir).unwrap();
+		let path = dir.join(CONFIG_FILENAME);
+		assert_eq!(read(&Store::new(&path)).1, None);
+
+		fs::write(&path, "{ \"accounts\": oops").unwrap();
+		let store = Store::new(&path);
+		let problem = read(&store).1.unwrap();
+		assert!(problem.contains("config.json.bad"), "{problem}");
+		store.save("{}").unwrap();
+		assert_eq!(fs::read_to_string(dir.join("config.json.bad")).unwrap(), "{ \"accounts\": oops");
+
+		// A folder can't be read as a file, as one another program has locked can't.
+		fs::remove_file(&path).unwrap();
+		fs::create_dir(&path).unwrap();
+		let store = Store::new(&path);
+		assert!(read(&store).1.unwrap().contains("won't save"));
+		assert!(store.save("{}").is_err());
+		let _ = fs::remove_dir_all(&dir);
 	}
 
 	#[test]

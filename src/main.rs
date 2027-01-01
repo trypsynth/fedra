@@ -250,9 +250,7 @@ impl AppState {
 				})
 				.collect();
 		}
-		config::ConfigStore::new()
-			.save(&self.config)
-			.inspect_err(|e| tracing::error!(error = format!("{e:#}"), "couldn't save config"))
+		config::save(&self.config).inspect_err(|e| tracing::error!(error = format!("{e:#}"), "couldn't save config"))
 	}
 
 	pub(crate) fn timeline_view_options_for(&self, timeline_type: &timeline::TimelineType) -> TimelineViewOptions {
@@ -350,8 +348,7 @@ fn main() {
 		let suppress_selection = Rc::new(Cell::new(false));
 		let wake_busy = Rc::new(Cell::new(false));
 		let wake_reschedule = Rc::new(Cell::new(false));
-		let store = config::ConfigStore::new();
-		let config = store.load();
+		let (config, config_problem) = config::load();
 		ui::spell_check::configure(config.spell_check, &config.spell_language);
 		let launched_at_startup = std::env::args().any(|arg| arg == STARTUP_ARG);
 		let start_hidden = launched_at_startup && config.saved_window_hidden && !config.accounts.is_empty();
@@ -380,6 +377,9 @@ fn main() {
 		let refresh_timer_keepalive = refresh_timer.clone();
 		state.refresh_timer = Some(refresh_timer);
 		apply_refresh_interval(&state);
+		if let Some(problem) = config_problem {
+			ui::dialogs::show_warning(&frame, problem, "Settings Not Read");
+		}
 		if state.config.accounts.is_empty() && !start_add_account_flow(&frame, &ui_tx, &mut state) {
 			frame.close(true);
 			return;
@@ -416,7 +416,7 @@ fn main() {
 			state.app_shell = Some(app_shell);
 			ui::commands::register_hotkeys(&state, &ui_tx, &timeline_list);
 			if state.config.check_for_updates_on_startup {
-				crate::ui::update_check::run_update_check(frame, true, ui_tx.clone());
+				crate::ui::update_check::run_update_check(frame, state.config.update_channel, true, ui_tx.clone());
 			}
 			(app_shell_close, state.config.start_maximized, state.post_menu_state.clone())
 		};
