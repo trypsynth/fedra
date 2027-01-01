@@ -1,6 +1,7 @@
 use std::{cell::RefCell, path::Path, rc::Rc};
 
 use chrono::{DateTime, Local, LocalResult, NaiveDate, NaiveTime, SecondsFormat, TimeZone, Utc};
+use serde::{Deserialize, Serialize};
 use wx_utils::{add_ok_cancel_footer, bind_enter_confirms, build_ok_cancel_buttons_on};
 use wxdragon::{event::KeyboardEvent, prelude::*};
 
@@ -18,7 +19,7 @@ use crate::{
 
 const DEFAULT_MAX_POST_CHARS: usize = 500;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PostVisibility {
 	Public,
 	Unlisted,
@@ -50,7 +51,7 @@ impl PostVisibility {
 	}
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PostResult {
 	pub content: String,
 	pub visibility: PostVisibility,
@@ -64,14 +65,14 @@ pub struct PostResult {
 	pub continue_thread: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PostMedia {
 	pub path: String,
 	pub description: Option<String>,
 	pub is_existing: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PostPoll {
 	pub options: Vec<String>,
 	pub expires_in: u32,
@@ -106,14 +107,14 @@ impl ComposePrefs {
 }
 
 /// The parts of a draft that only one written before can have.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecoveredDraft {
 	pub content_type: Option<String>,
 	pub scheduled_at: Option<String>,
 }
 
 #[allow(clippy::struct_excessive_bools)]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ComposeDialogConfig {
 	pub title_prefix: String,
 	pub ok_label: String,
@@ -130,6 +131,27 @@ pub struct ComposeDialogConfig {
 	pub max_media_description_chars: Option<usize>,
 	/// Set for a draft that was written before but never sent, which closing the dialog would lose.
 	pub recovered: Option<RecoveredDraft>,
+}
+
+/// The compose dialog that's open, for quitting while it is.
+#[derive(Clone)]
+struct OpenDialog {
+	dialog: Dialog,
+	draft: Rc<dyn Fn() -> Option<(PostResult, ComposeDialogConfig)>>,
+}
+
+thread_local! {
+	static OPEN: RefCell<Option<OpenDialog>> = const { RefCell::new(None) };
+}
+
+pub fn open_compose_dialog() -> Option<Dialog> {
+	OPEN.with_borrow(|open| open.as_ref().map(|open| open.dialog))
+}
+
+/// What's written in the open compose dialog, if closing it would lose anything.
+pub fn open_draft() -> Option<(PostResult, ComposeDialogConfig)> {
+	let open = OPEN.with_borrow(Clone::clone)?;
+	(open.draft)()
 }
 
 const fn visibility_index(visibility: PostVisibility) -> usize {
@@ -1208,7 +1230,7 @@ pub fn prompt_for_compose(
 	if !initial_content.is_empty() {
 		content_text.set_caret_to_end();
 	}
-	let unsent = {
+	let unsent = Rc::new({
 		let media_items = media_items.clone();
 		let poll_state = poll_state.clone();
 		move || {
@@ -1219,6 +1241,27 @@ pub fn prompt_for_compose(
 				|| *media_items.borrow() != opened_media
 				|| *poll_state.borrow() != opened_poll
 		}
+	});
+	let read = Rc::new(move || {
+		let visibility_idx = visibility_choice.get_selection().unwrap_or(0) as usize;
+		let content_type_idx = content_type_choice.get_selection().unwrap_or(0) as usize;
+		let spoiler_text = cw_checkbox.get_value().then(|| cw_text.value().trim().to_string());
+		PostResult {
+			content: content_text.value().trim().replace("\r\n", "\n"),
+			visibility: PostVisibility::all().get(visibility_idx).copied().unwrap_or(PostVisibility::Public),
+			sensitive: *sensitive_state.borrow(),
+			spoiler_text: spoiler_text.filter(|text| !text.is_empty()),
+			content_type: content_type_options.get(content_type_idx).and_then(|(_, value)| value.clone()),
+			language: language_picker.value(),
+			media: media_items.borrow().clone(),
+			poll: poll_state.borrow().clone(),
+			scheduled_at: scheduled_state.borrow().clone(),
+			continue_thread: thread_checkbox.get_value(),
+		}
+	});
+	let draft = {
+		let (read, unsent, config) = (Rc::clone(&read), Rc::clone(&unsent), config.clone());
+		Rc::new(move || unsent().then(|| (read(), config.clone())))
 	};
 	// Cancel, Escape and the window's close button are asked here, before the modal loop ends, so answering No leaves
 	// the dialog exactly as it was. Re-entering show_modal afterwards let Escape end it again straight away.
@@ -1246,50 +1289,14 @@ pub fn prompt_for_compose(
 			event.skip(false);
 		});
 	}
+	OPEN.set(Some(OpenDialog { dialog, draft }));
 	let result = dialog.show_modal();
+	OPEN.set(None);
 	mention_timer.stop();
-	if result != ID_OK {
-		dialog.destroy();
-		return None;
-	}
-	let content = content_text.value();
-	let trimmed = content.trim();
-	let visibility_idx = visibility_choice.get_selection().unwrap_or(0) as usize;
-	let visibility = PostVisibility::all().get(visibility_idx).copied().unwrap_or(PostVisibility::Public);
-	let spoiler_text = if cw_checkbox.get_value() {
-		let text = cw_text.value();
-		let trimmed = text.trim();
-		if trimmed.is_empty() { None } else { Some(trimmed.to_string()) }
-	} else {
-		None
-	};
-	let content_type_idx = content_type_choice.get_selection().unwrap_or(0) as usize;
-	let content_type = content_type_options.get(content_type_idx).and_then(|(_, value)| value.clone());
-	let language = language_picker.value();
-	let media = media_items.borrow().clone();
-	let poll = poll_state.borrow().clone();
-	let sensitive = *sensitive_state.borrow();
-	let scheduled_at = scheduled_state.borrow().clone();
-	let continue_thread = thread_checkbox.get_value();
+	let post = (result == ID_OK).then(|| read());
 	dialog.destroy();
-	if trimmed.is_empty() && media.is_empty() && poll.is_none() {
-		return None;
-	}
-	Some((
-		PostResult {
-			content: trimmed.replace("\r\n", "\n"),
-			visibility,
-			sensitive,
-			spoiler_text,
-			content_type,
-			language,
-			media,
-			poll,
-			scheduled_at,
-			continue_thread,
-		},
-		config,
-	))
+	post.filter(|post| !post.content.is_empty() || !post.media.is_empty() || post.poll.is_some())
+		.map(|post| (post, config))
 }
 
 pub fn prompt_for_post(

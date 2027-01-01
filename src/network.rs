@@ -6,6 +6,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use chrono::DateTime;
+use serde::{Deserialize, Serialize};
 use wx_utils::tasks::{Background, Queue, background_blocking};
 
 use crate::{
@@ -204,7 +205,7 @@ pub struct StatusEdit {
 
 /// A post to reply to or vote in: one on the account's own instance, by its id, or one from
 /// elsewhere, by its URL, which is found on the account's instance first.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Target {
 	Id(String),
 	Url(String),

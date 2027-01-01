@@ -30,13 +30,14 @@ mod ui_wake;
 use std::{
 	cell::{Cell, RefCell},
 	collections::{HashMap, HashSet},
-	process,
+	mem, process,
 	rc::Rc,
 	sync::{Mutex, mpsc},
 	time::{Duration, Instant},
 };
 
 use logkeeper::{Guard, Logkeeper};
+use serde::{Deserialize, Serialize};
 #[cfg(windows)]
 use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 use wx_utils::tasks::{sleep, spawn_local};
@@ -74,8 +75,8 @@ use crate::{
 	ui_wake::{UiCommandSender, UiWaker},
 };
 
-#[derive(Clone)]
-pub(crate) enum PostOperation {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum PostOperation {
 	NewPost,
 	Reply { target: Target },
 	Edit { status_id: String },
@@ -83,7 +84,10 @@ pub(crate) enum PostOperation {
 }
 
 /// A post, reply, or edit that's been written but that the server hasn't accepted yet.
-pub(crate) struct PendingPost {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingPost {
+	/// The config id of the account it's from.
+	pub account_id: String,
 	pub config: ui::dialogs::ComposeDialogConfig,
 	pub operation: PostOperation,
 	pub last_result: ui::dialogs::PostResult,
@@ -171,6 +175,16 @@ impl AppState {
 			last_pending_post: 0,
 			held_commands: HashMap::new(),
 			pending_add_to_list_user: None,
+		}
+	}
+
+	/// Has the posts that an update cut off reopen once their accounts are shown.
+	fn hold_unsent_posts(&mut self) {
+		for post in mem::take(&mut self.config.unsent_posts) {
+			if self.config.accounts.iter().any(|account| account.id == post.account_id) {
+				let held = self.held_commands.entry(post.account_id.clone()).or_default();
+				held.push(UiCommand::RecoverDraft(Box::new(post)));
+			}
 		}
 	}
 
@@ -388,11 +402,14 @@ fn main() {
 			shortcuts_cell: shortcuts_cell.clone(),
 			ui_tx: ui_tx.clone(),
 			is_shutting_down: is_shutting_down.clone(),
+			unanswered: Rc::new(Cell::new(0)),
 		};
+		let handles_close = handles.clone();
 		// Nothing else can be using the state yet: the wake handler isn't bound and no task has run.
 		let (app_shell_close, start_maximized, post_menu_state_for_handlers) = {
 			let mut state = state.borrow_mut();
 			state.handles = Some(handles.clone());
+			state.hold_unsent_posts();
 			switch_to_account(&mut state, &frame, timelines_selector, &timeline_list, &suppress_selection, false, None);
 			let app_shell = Rc::new(ui::app_shell::install_app_shell(&frame, ui_tx.clone()));
 			let app_shell_close = app_shell.clone();
@@ -478,6 +495,12 @@ fn main() {
 		frame.on_close(move |event| {
 			if shutdown_close.get() {
 				event.skip(true); // Actually close
+			} else if let WindowEventData::General(close) = &event
+				&& close.can_veto()
+				&& handles_close.exit_loses_something()
+			{
+				close.veto();
+				let _ = ui_tx_close.send(UiCommand::ExitApp);
 			} else {
 				shutdown_close.set(true);
 				let _ = ui_tx_close.send(UiCommand::AppClosing);

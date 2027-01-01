@@ -163,6 +163,8 @@ pub enum UiCommand {
 	FindPrev,
 	AppClosing,
 	ExitApp,
+	/// Exits without asking, since the installer is already running and would end Fedra anyway.
+	ExitForUpdate,
 	RecoverDraft(Box<PendingPost>),
 	PollStreamable,
 }
@@ -267,6 +269,7 @@ impl UiCommand {
 			Self::FindPrev => "FindPrev",
 			Self::AppClosing => "AppClosing",
 			Self::ExitApp => "ExitApp",
+			Self::ExitForUpdate => "ExitForUpdate",
 			Self::RecoverDraft(..) => "RecoverDraft",
 			Self::PollStreamable => "PollStreamable",
 		}
@@ -403,6 +406,11 @@ impl Requests {
 		Self { handles, session }
 	}
 
+	/// The config id of the account.
+	pub fn account_id(&self) -> &str {
+		self.session.account_id()
+	}
+
 	/// See [`UiHandles::request`].
 	pub fn request<T, F, G>(&self, request: F, then: G)
 	where
@@ -440,7 +448,8 @@ impl Requests {
 	}
 
 	fn answer<T: 'static>(&self, answer: Background<T>, then: impl FnOnce(&mut UiCommandContext<'_>, T) + 'static) {
-		let (handles, account_id) = (self.handles.clone(), self.session.account_id().to_owned());
+		let (handles, account_id) = (self.handles.clone(), self.account_id().to_owned());
+		handles.unanswered.update(|count| count + 1);
 		spawn_for(&self.handles.frame, async move {
 			let answer = answer.await;
 			handles
@@ -455,6 +464,7 @@ impl Requests {
 					then(ctx, answer);
 				})
 				.await;
+			handles.unanswered.update(|count| count - 1);
 		});
 	}
 }
@@ -475,6 +485,8 @@ pub struct UiHandles {
 	pub shortcuts_cell: Rc<RefCell<ShortcutsConfig>>,
 	pub ui_tx: UiCommandSender,
 	pub is_shutting_down: Rc<Cell<bool>>,
+	/// How many things the user did that the server hasn't answered yet.
+	pub unanswered: Rc<Cell<usize>>,
 }
 
 impl UiHandles {
@@ -495,6 +507,12 @@ impl UiHandles {
 			away: None,
 			handles: self,
 		}
+	}
+
+	/// Whether exiting needs asking about. A state that's busy for now is taken to have nothing waiting in it.
+	pub fn exit_loses_something(&self) -> bool {
+		let state = self.state.upgrade();
+		state.and_then(|state| app::exit_warning(&*state.try_borrow().ok()?, self.unanswered.get())).is_some()
 	}
 
 	/// Queues `request` behind the account's other requests, then hands its answer to `then` along
@@ -648,6 +666,7 @@ pub fn handle_ui_command(cmd: UiCommand, ctx: &mut UiCommandContext<'_>) {
 		UiCommand::FindPrev => find::find_prev(ctx),
 		UiCommand::AppClosing => app::app_closing(ctx),
 		UiCommand::ExitApp => app::exit_app(ctx),
+		UiCommand::ExitForUpdate => app::exit_for_update(ctx),
 		UiCommand::RecoverDraft(post) => post::recover_draft(ctx, *post),
 	}
 }

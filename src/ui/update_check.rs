@@ -29,7 +29,7 @@ pub fn run_update_check(frame: Frame, silent: bool, ui_tx: UiCommandSender) {
 		// A live region speaks on a later run-loop turn, so the window stays up long enough to say it.
 		thread::spawn(move || {
 			thread::sleep(Duration::from_secs(2));
-			let _ = ui_tx.send(UiCommand::ExitApp);
+			let _ = ui_tx.send(UiCommand::ExitForUpdate);
 		});
 	});
 }

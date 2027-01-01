@@ -97,6 +97,7 @@ pub(super) fn remove_account(ctx: &mut UiCommandContext<'_>, id: String) {
 	state.account_timelines.remove(&id);
 	state.account_cw_expanded.remove(&id);
 	state.held_commands.remove(&id);
+	state.pending_posts.retain(|_, post| post.account_id != id);
 	if is_active {
 		let next_id = state.config.accounts.first().map(|a| a.id.clone());
 		if next_id.is_none() {

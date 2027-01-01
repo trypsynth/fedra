@@ -1,9 +1,21 @@
 //! Application-level commands: window visibility, help, and shutdown.
 
+use std::{
+	cell::RefCell,
+	time::{Duration, Instant},
+};
+
+use wx_utils::{
+	confirm, post_to_ui,
+	tasks::{sleep, spawn_for},
+};
 use wxdragon::prelude::*;
 
-use super::{UiCommandContext, deferred};
-use crate::ui::menu::relabel_menus;
+use super::{UiCommand, UiCommandContext, deferred, post};
+use crate::{
+	AppState, PendingPost,
+	ui::{dialogs, menu::relabel_menus},
+};
 
 pub(super) fn show_or_hide_window(ctx: &mut UiCommandContext<'_>) {
 	let tray_hidden = ctx.tray_hidden;
@@ -74,6 +86,81 @@ pub(super) fn app_closing(ctx: &mut UiCommandContext<'_>) {
 	crate::exit_now();
 }
 
+thread_local! {
+	/// The question about exiting that's waiting for an answer, and the window it's asked over.
+	static EXIT_QUESTION: RefCell<Option<(Frame, String)>> = const { RefCell::new(None) };
+}
+
+/// How long an update waits for the server to answer, out of the 15 seconds before the installer ends Fedra itself.
+const UPDATE_WAIT: Duration = Duration::from_secs(8);
+
+/// Asks first if exiting would lose something.
 pub(super) fn exit_app(ctx: &mut UiCommandContext<'_>) {
-	ctx.frame.close(true);
+	let Some(warning) = exit_warning(ctx.state, ctx.handles.unanswered.get()) else {
+		ctx.frame.close(true);
+		return;
+	};
+	show_window(ctx);
+	let asking = EXIT_QUESTION.replace(Some((*ctx.frame, format!("{warning} Exit anyway?")))).is_some();
+	if !asking {
+		// Not through `deferred`, where it would wait for the compose dialog it's about to close.
+		post_to_ui(ask_to_exit);
+	}
+}
+
+fn ask_to_exit() {
+	let Some((frame, question)) = EXIT_QUESTION.with_borrow(Clone::clone) else { return };
+	let exit = dialogs::open_compose_dialog()
+		.map_or_else(|| confirm(&frame, &question, "Exit Fedra"), |dialog| confirm(&dialog, &question, "Exit Fedra"));
+	EXIT_QUESTION.set(None);
+	if exit {
+		frame.close(true);
+	}
+}
+
+/// What exiting now would lose, if anything. `unanswered` is how many things the server hasn't answered.
+pub(super) fn exit_warning(state: &AppState, unanswered: usize) -> Option<String> {
+	let mut warnings = Vec::new();
+	if state.config.confirm_discard && dialogs::open_draft().is_some() {
+		warnings.push("The post you're writing will be lost.");
+	}
+	if !state.pending_posts.is_empty() {
+		warnings.push("A post is still being sent, and may not go through.");
+	} else if unanswered > 0 {
+		warnings.push("Your last change is still being sent, and may not go through.");
+	}
+	if held_drafts(state).next().is_some() || !post::waiting_drafts().is_empty() {
+		warnings.push("A post that failed to send hasn't been reopened yet, and will be lost.");
+	}
+	(!warnings.is_empty()).then(|| warnings.join(" "))
+}
+
+/// Posts that failed to send from accounts that haven't been shown since.
+fn held_drafts(state: &AppState) -> impl Iterator<Item = &PendingPost> {
+	state.held_commands.values().flatten().filter_map(|command| match command {
+		UiCommand::RecoverDraft(post) => Some(&**post),
+		_ => None,
+	})
+}
+
+/// Waits a little for what's being sent, then exits, keeping anything unsent to reopen after the update.
+pub(super) fn exit_for_update(ctx: &UiCommandContext<'_>) {
+	let handles = ctx.handles.clone();
+	spawn_for(ctx.frame, async move {
+		let started = Instant::now();
+		while handles.unanswered.get() > 0 && started.elapsed() < UPDATE_WAIT {
+			sleep(Duration::from_millis(100)).await;
+		}
+		handles
+			.with_ctx(|ctx| {
+				let state = &mut *ctx.state;
+				let mut unsent: Vec<PendingPost> = held_drafts(state).cloned().collect();
+				unsent.extend(state.pending_posts.values().cloned());
+				unsent.extend(post::waiting_drafts());
+				unsent.extend(post::open_draft());
+				state.config.unsent_posts = unsent;
+				ctx.frame.close(true);
+			})
+			.await;
+	});
 }

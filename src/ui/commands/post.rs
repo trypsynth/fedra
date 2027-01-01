@@ -1,5 +1,10 @@
 //! Commands that compose, edit, or act on a single post.
 
+use std::{
+	cell::RefCell,
+	rc::{Rc, Weak},
+};
+
 use wx_utils::tasks::spawn_for;
 use wxdragon::prelude::*;
 
@@ -150,9 +155,39 @@ pub(super) fn compose(
 		ctx.live_region.announce("Network not available");
 		return;
 	};
-	deferred::dialog_some(ctx, show, move |ctx, (last_result, config)| {
-		send(ctx, &requests, PendingPost { config, operation, last_result });
-	});
+	let account_id = requests.account_id().to_owned();
+	let writing = (account_id.clone(), operation.clone());
+	deferred::dialog_some(
+		ctx,
+		move |frame| {
+			WRITING.set(Some(writing));
+			let written = show(frame);
+			WRITING.set(None);
+			written
+		},
+		move |ctx, (last_result, config)| {
+			send(ctx, &requests, PendingPost { account_id, config, operation, last_result });
+		},
+	);
+}
+
+thread_local! {
+	/// The account and purpose of the post in the open compose dialog.
+	static WRITING: RefCell<Option<(String, PostOperation)>> = const { RefCell::new(None) };
+	/// Posts that failed to send whose dialogs are waiting for another to close. Each goes once its dialog opens.
+	static WAITING: RefCell<Vec<Weak<PendingPost>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The post in the open compose dialog, if closing it would lose anything.
+pub(super) fn open_draft() -> Option<PendingPost> {
+	let (account_id, operation) = WRITING.with_borrow(Clone::clone)?;
+	let (last_result, config) = dialogs::open_draft()?;
+	Some(PendingPost { account_id, config, operation, last_result })
+}
+
+/// Posts that failed to send and are waiting for another dialog to close before they reopen.
+pub(super) fn waiting_drafts() -> Vec<PendingPost> {
+	WAITING.with_borrow(|waiting| waiting.iter().filter_map(Weak::upgrade).map(|post| (*post).clone()).collect())
 }
 
 fn send(ctx: &mut UiCommandContext<'_>, requests: &Requests, post: PendingPost) {
@@ -948,6 +983,11 @@ pub(super) fn view_post(ctx: &mut UiCommandContext<'_>) {
 }
 
 pub(super) fn recover_draft(ctx: &mut UiCommandContext<'_>, pending: PendingPost) {
+	let waiting = Rc::new(pending.clone());
+	WAITING.with_borrow_mut(|drafts| {
+		drafts.retain(|draft| draft.strong_count() > 0);
+		drafts.push(Rc::downgrade(&waiting));
+	});
 	let state = &mut *ctx.state;
 	let mut config = pending.config;
 	config.initial_content = pending.last_result.content;
@@ -968,6 +1008,7 @@ pub(super) fn recover_draft(ctx: &mut UiCommandContext<'_>, pending: PendingPost
 	let media = pending.last_result.media;
 	let poll = pending.last_result.poll;
 	compose(ctx, pending.operation, move |frame| {
+		drop(waiting);
 		dialogs::prompt_for_compose(
 			frame,
 			max_post_chars,

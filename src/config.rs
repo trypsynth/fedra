@@ -15,6 +15,7 @@ use serde_json::Value;
 use url::Url;
 
 use crate::{
+	PendingPost,
 	mastodon::{Language, PollLimits},
 	template::{DEFAULT_BOOST_TEMPLATE, DEFAULT_FAVORITE_TEMPLATE, DEFAULT_POST_TEMPLATE, DEFAULT_QUOTE_TEMPLATE},
 };
@@ -31,6 +32,9 @@ pub struct Config {
 	pub active_account_id: Option<String>,
 	#[serde(default = "default_enter_to_send")]
 	pub enter_to_send: bool,
+	/// Posts an update interrupted, which are reopened when Fedra starts again.
+	#[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "deserialize_unsent_posts")]
+	pub unsent_posts: Vec<PendingPost>,
 	/// Ask before closing a compose window would lose what's in it.
 	#[serde(default = "default_true")]
 	pub confirm_discard: bool,
@@ -1147,6 +1151,12 @@ fn default_timelines() -> Vec<DefaultTimeline> {
 	vec![DefaultTimeline::Local, DefaultTimeline::Direct, DefaultTimeline::Mentions]
 }
 
+/// Leaves out any post that can't be read, such as one from a later version, rather than failing to load the config.
+fn deserialize_unsent_posts<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<PendingPost>, D::Error> {
+	let posts = Vec::<Value>::deserialize(deserializer)?;
+	Ok(posts.into_iter().filter_map(|post| serde_json::from_value(post).ok()).collect())
+}
+
 fn deserialize_autoload_mode<'de, D>(deserializer: D) -> Result<AutoloadMode, D::Error>
 where
 	D: Deserializer<'de>,
@@ -1231,6 +1241,7 @@ impl Default for Config {
 			accounts: Vec::new(),
 			active_account_id: None,
 			enter_to_send: true,
+			unsent_posts: Vec::new(),
 			confirm_discard: true,
 			always_show_link_dialog: false,
 			show_link_previews: false,
@@ -1446,6 +1457,57 @@ fn new_account_id() -> String {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::{
+		PostOperation,
+		network::Target,
+		ui::dialogs::{ComposeDialogConfig, PostMedia, PostPoll, PostResult, PostVisibility},
+	};
+
+	#[test]
+	fn an_unsent_post_survives_a_restart_and_an_unreadable_one_is_left_out() {
+		let post = PendingPost {
+			account_id: "a".to_string(),
+			config: ComposeDialogConfig {
+				title_prefix: "Reply".to_string(),
+				ok_label: "Reply".to_string(),
+				initial_content: "@ann ".to_string(),
+				initial_cw: None,
+				initial_sensitive: false,
+				initial_language: None,
+				default_visibility: PostVisibility::Public,
+				can_change_visibility: true,
+				show_schedule_controls: true,
+				show_thread_checkbox: true,
+				initial_thread_mode: false,
+				quoted_text: None,
+				max_media_description_chars: Some(1500),
+				recovered: None,
+			},
+			operation: PostOperation::Reply { target: Target::Url("https://example.social/@ann/1".to_string()) },
+			last_result: PostResult {
+				content: "@ann hello".to_string(),
+				visibility: PostVisibility::Private,
+				sensitive: true,
+				spoiler_text: Some("greeting".to_string()),
+				content_type: Some("text/markdown".to_string()),
+				language: Some("en".to_string()),
+				media: vec![PostMedia { path: "a.png".to_string(), description: None, is_existing: false }],
+				poll: Some(PostPoll {
+					options: vec!["Yes".to_string(), "No".to_string()],
+					expires_in: 3600,
+					multiple: false,
+					hide_totals: true,
+				}),
+				scheduled_at: Some("2027-01-01T00:00:00Z".to_string()),
+				continue_thread: true,
+			},
+		};
+		let mut saved = serde_json::to_value(Config { unsent_posts: vec![post.clone()], ..Config::default() }).unwrap();
+		saved["unsent_posts"].as_array_mut().unwrap().push(serde_json::json!({ "account_id": "b" }));
+		let loaded: Config = serde_json::from_value(saved).unwrap();
+		assert_eq!(loaded.unsent_posts.len(), 1);
+		assert_eq!(format!("{:?}", loaded.unsent_posts[0]), format!("{post:?}"));
+	}
 
 	#[test]
 	fn the_old_single_saved_post_becomes_the_active_timelines_position() {
