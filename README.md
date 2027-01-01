@@ -1,6 +1,6 @@
 # Fedra
 
-Fedra is a lightweight, fast, and accessible Mastodon client for Windows. It is designed to be completely usable with screen readers and keyboard navigation, providing a seamless social media experience without the bloat.
+Fedra is a lightweight, fast, and accessible Mastodon client for Windows, macOS, and Linux. It is designed to be completely usable with screen readers and keyboard navigation, providing a seamless social media experience without the bloat.
 
 ## Documentation
 
@@ -10,11 +10,19 @@ For a comprehensive user guide, including a full list of features and hotkeys, p
 
 To build, you'll need cargo, as well as CMake and Ninja for building wxDragon. In addition, you also need LLVM, from LLVM.org.
 
+On Linux, you need the development packages for GTK 3, WebKitGTK 4.1, and ALSA too. On Ubuntu 24.04 or Debian 13:
+
+```sh
+sudo apt install build-essential clang cmake ninja-build pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libasound2-dev \
+  libpng-dev libjpeg-dev libtiff-dev libexpat1-dev libgl1-mesa-dev libglu1-mesa-dev libxkbcommon-dev libwayland-dev \
+  libxtst-dev libsm-dev libice-dev
+```
+
 ```batch
 cargo build --release
 ```
 
-This will generate the executable at `target/release/fedra.exe`.
+This will generate the executable at `target/release/fedra.exe`, or `target/release/fedra` on macOS and Linux.
 
 ### Toolchains
 
@@ -25,6 +33,8 @@ This will generate the executable at `target/release/fedra.exe`.
 ### Installer
 
 `cargo release` builds the Windows installer with Inno Setup. If Inno Setup isn't installed, the build downloads it to a per-user cache.
+
+On Linux, `cargo release` builds a `.tar.gz` and an AppImage, downloading `appimagetool` in the same way.
 
 ## Before Committing
 

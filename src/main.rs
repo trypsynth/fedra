@@ -14,6 +14,8 @@ mod auth;
 mod clock;
 mod config;
 mod html;
+#[cfg(target_os = "linux")]
+mod linux_integration;
 mod mastodon;
 mod network;
 mod notifications;
@@ -289,8 +291,9 @@ fn promote_unbundled_to_regular_app() {
 	}
 }
 
-/// Passed by the Run registry value the installer adds when "Run at startup" is checked.
-const STARTUP_ARG: &str = "--startup";
+/// Passed by the Run registry value the installer adds when "Run at startup" is checked, and by the autostart entry on
+/// Linux.
+pub(crate) const STARTUP_ARG: &str = "--startup";
 
 fn drain_ui_commands(ui_rx: &mpsc::Receiver<UiCommand>, ctx: &mut UiCommandContext<'_>) {
 	while let Ok(cmd) = ui_rx.try_recv() {
@@ -380,6 +383,8 @@ fn main() {
 		if let Some(problem) = config_problem {
 			ui::dialogs::show_warning(&frame, problem, "Settings Not Read");
 		}
+		#[cfg(target_os = "linux")]
+		linux_integration::offer_setup(&frame, &mut state);
 		if state.config.accounts.is_empty() && !start_add_account_flow(&frame, &ui_tx, &mut state) {
 			frame.close(true);
 			return;

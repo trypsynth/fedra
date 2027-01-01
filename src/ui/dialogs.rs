@@ -10,6 +10,8 @@ mod follow_analysis;
 mod follow_list;
 mod language_picker;
 mod link_selection;
+#[cfg(target_os = "linux")]
+mod linux_setup;
 mod list_edit;
 mod list_selection;
 mod manage_list_members;
@@ -35,6 +37,8 @@ pub use find::show_find_dialog;
 pub use follow_analysis::{FollowAnalysis, VIEWS as FOLLOW_ANALYSIS_VIEWS, load_follows};
 pub use follow_list::{FollowList, FollowListDialog};
 pub use link_selection::{OpenChoice, show_link_selection_dialog, show_open_dialog};
+#[cfg(target_os = "linux")]
+pub use linux_setup::{SetupChoices, show_linux_setup_dialog};
 pub use list_edit::show_list_edit_dialog;
 pub use list_selection::show_list_selection_dialog;
 pub use manage_list_members::ManageListMembersDialog;

@@ -3,16 +3,23 @@ use std::{
 	rc::Rc,
 };
 
+#[cfg(not(target_os = "linux"))]
+use wx_utils::global_hotkeys::GlobalHotkeys;
 #[cfg(not(target_os = "macos"))]
 use wx_utils::tray::Tray;
-use wx_utils::{global_hotkeys::GlobalHotkeys, tray::Visibility};
+use wx_utils::tray::Visibility;
 use wxdragon::prelude::*;
 
+#[cfg(target_os = "linux")]
+use self::x11::GlobalHotkeys;
 use crate::{
 	UiCommand,
 	config::{GlobalAction, GlobalShortcuts, KeyChord},
 	ui_wake::UiCommandSender,
 };
+
+#[cfg(target_os = "linux")]
+mod x11;
 
 /// The tray icon, the global hotkeys, and hiding the window and bringing it back.
 pub struct AppShell {
@@ -40,12 +47,12 @@ impl AppShell {
 	) -> Vec<String> {
 		// A chord this process still holds can't be registered a second time.
 		*self.hotkeys.borrow_mut() = None;
-		let bindings: Vec<_> = GlobalAction::all()
+		let bindings: Vec<_> = GlobalAction::available()
 			.into_iter()
 			.filter(|&action| global_keys || action == GlobalAction::ToggleWindow)
 			.filter_map(|action| shortcuts.get_chord(action).map(|chord| (chord, action)))
 			.collect();
-		if bindings.is_empty() || !cfg!(windows) {
+		if bindings.is_empty() {
 			return Vec::new();
 		}
 		let (running, failed) = GlobalHotkeys::register(bindings, move |action| {
@@ -58,6 +65,13 @@ impl AppShell {
 	/// Hides Fedra when it's what the user is in, and otherwise brings it forward. For the hotkey.
 	/// `tray_hidden` learns which it did.
 	pub fn toggle(&self, tray_hidden: &Cell<bool>) {
+		#[cfg(target_os = "linux")]
+		match x11::in_front() {
+			Some(x11::InFront::MainWindow) if self.frame.is_shown() => self.visibility.hide(),
+			Some(x11::InFront::Dialog) => {}
+			_ => self.bring_forward(),
+		}
+		#[cfg(not(target_os = "linux"))]
 		self.visibility.toggle();
 		tray_hidden.set(!self.frame.is_shown());
 	}
@@ -65,14 +79,24 @@ impl AppShell {
 	/// Hides Fedra when it's shown, and otherwise brings it back. For the tray menu, which takes
 	/// the foreground itself, so whether Fedra was in front can't be told any more.
 	pub fn show_or_hide(&self, tray_hidden: &Cell<bool>) {
-		self.visibility.show_or_hide();
+		if self.frame.is_shown() {
+			self.visibility.hide();
+		} else {
+			self.bring_forward();
+		}
 		tray_hidden.set(!self.frame.is_shown());
 	}
 
 	/// Brings Fedra to the front, onto the dialog the user was last in.
 	pub fn come_forward(&self, tray_hidden: &Cell<bool>) {
-		self.visibility.come_forward();
+		self.bring_forward();
 		tray_hidden.set(false);
+	}
+
+	fn bring_forward(&self) {
+		self.visibility.come_forward();
+		#[cfg(target_os = "linux")]
+		x11::bring_app_forward();
 	}
 
 	/// Shows a notification from the tray icon, which only Windows does.
@@ -135,7 +159,11 @@ pub fn is_window_active(frame: &Frame) -> bool {
 		let foreground = unsafe { GetForegroundWindow() };
 		foreground == frame_hwnd
 	}
-	#[cfg(not(target_os = "windows"))]
+	#[cfg(target_os = "linux")]
+	{
+		x11::in_front().map_or_else(|| frame.has_focus(), |in_front| in_front == x11::InFront::MainWindow)
+	}
+	#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 	{
 		frame.has_focus()
 	}

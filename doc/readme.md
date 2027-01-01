@@ -1,10 +1,16 @@
 # Fedra User Manual
 
-[Fedra](https://github.com/trypsynth/fedra) is a native, keyboard-first Mastodon client for Windows and macOS, made for screen reader users.
+[Fedra](https://github.com/trypsynth/fedra) is a native, keyboard-first Mastodon client for Windows, macOS, and Linux, made for screen reader users.
 
 ## System Requirements
 - Windows 10 or 11, on x64 or Arm.
 - macOS 13 Ventura or later, on Apple silicon or Intel.
+- Linux, on x64 or Arm, with glibc 2.39 or later, GTK 3, and WebKitGTK 4.1. Ubuntu 24.04, Debian 13, and Fedora 40 are new enough.
+
+## Installing on Linux
+Download the AppImage for your processor, make it executable, and run it. The first time, it adds Fedra to your applications menu, and asks if you want a desktop shortcut and if Fedra must run at startup. If you move the AppImage later, the menu entry no longer finds it.
+
+There is also a `.tar.gz`. Extract it to a folder of its own and run `fedra` from there. It keeps its settings in that folder.
 
 ## Core Features
 - A native user interface with controls that work well with screen readers. Fedra announces changes as they occur. On Windows, the timeline is a custom list control that uses [AccessKit](https://accesskit.dev).
@@ -267,7 +273,7 @@ Hide types of posts in each timeline. These filters apply only in Fedra. Select 
 The filters on your server are different. To manage them, use `Options -> Manage Filters...`.
 
 ### Invisible Interface Tab
-This tab shows only on Windows.
+This tab shows only on Windows, as other platforms don't have these global shortcuts.
 
 - `Use the invisible interface`: turns the [global shortcuts](#global-shortcuts) on or off. The shortcut that shows and hides the window always works, so you can always get a hidden window back.
 - `Repeat the post at the start or end of a timeline`: when this is on and you move past the first or last post with a global shortcut, Fedra reads that post again. When it is off, Fedra says nothing.
@@ -284,7 +290,7 @@ This tab shows only on Windows.
 You can change all the shortcuts in the tables below in `Options -> Customize Keyboard Shortcuts...`. Normal mode and Quick Action Keys mode each have their own shortcuts. An action that shows `None` has no default shortcut, but you can give it one.
 
 ### Customizing Shortcuts
-The dialog has a Quick Keys Mode tab and a Normal Mode tab. On Windows, it also has a Global tab. Each tab has these buttons:
+The dialog has a Quick Keys Mode tab and a Normal Mode tab. On Windows and Linux, it also has a Global tab. Each tab has these buttons:
 
 - `Set Shortcut...`: opens a dialog. Select the key field, then press the key combination. Fedra announces the combination as you press it. If another action already uses the combination, Fedra asks if you want to assign it to this action.
 - `Clear Shortcut`: removes the shortcut from the selected action.
@@ -303,6 +309,8 @@ You can't change these keys:
 - `Shift+F10` or the Applications key: open the actions menu for the selected post, or for the selected user in the followers and following dialogs.
 
 ### Global Shortcuts
+On Linux, the only global shortcut is the one that shows and hides the window, `Ctrl+Alt+F`. It needs an X11 session, because Wayland doesn't let programs have global shortcuts. On Wayland, start Fedra again to bring its window back, or give a shortcut to Fedra in the settings of your desktop. The rest of this section is about Windows.
+
 Global shortcuts work from all programs, when the Fedra window is visible, hidden, or behind other windows. When you move through posts, Fedra reads each post through your screen reader, if one is running. When you switch timelines, Fedra reads the name of the timeline and the post that you go to. You can also use almost all the actions of Normal mode and Quick Action Keys mode as global shortcuts.
 
 Global shortcuts are off by default. To turn them on, select `Use the invisible interface` on the Invisible Interface tab of the options. The shortcut that shows and hides the window always works. To change, clear, or add global shortcuts, use the Global tab of `Options -> Customize Keyboard Shortcuts...`.
@@ -540,8 +548,13 @@ You can also open just one kind: `Vote on Poll...`, `Play Media`, and `Open Link
 - Windows, installed: `%APPDATA%\Fedra\config.json`
 - Windows, portable: `config.json` in the same folder as the executable
 - macOS: `~/Library/Application Support/Fedra/config.json`
+- Linux, AppImage: `~/.config/Fedra/config.json`
+- Linux, from the `.tar.gz`: `config.json` in the same folder as the executable
 
 ## Changelog
+
+### Unreleased
+- Added a Linux version, for x64 and Arm, as an AppImage and a `.tar.gz`.
 
 ### Version 0.9.1
 - Added Read Replied-To Post, on `Ctrl+Enter`, to hear the post a reply answers without leaving the timeline.
