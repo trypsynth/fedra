@@ -26,7 +26,10 @@ pub fn edit(requests: &Requests, status_id: String, changes: StatusEdit) {
 		move |client, token| network::edit(client, token, &status_id, changes),
 		|ctx, result| match result {
 			Ok(status) => edited(ctx, &status),
-			Err(err) => ctx.announce_failure("Failed to edit", &err),
+			Err(err) => {
+				ctx.announce_failure("Failed to edit", &err);
+				ctx.dispatch(UiCommand::RecoverDraft);
+			}
 		},
 	);
 }
@@ -295,6 +298,7 @@ fn deleted(ctx: &mut NetworkResponseContext<'_>, status_id: &str) {
 }
 
 fn edited(ctx: &mut NetworkResponseContext<'_>, status: &Status) {
+	ctx.state.pending_post = None;
 	let snapshot = status.clone();
 	update_status_in_timelines(ctx.state, &status.id, |s| *s = snapshot.clone());
 	ctx.refresh_active_timeline();
