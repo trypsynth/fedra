@@ -92,6 +92,48 @@ pub enum TimelineData {
 	Conversations(Vec<Conversation>, Option<String>),
 }
 
+impl TimelineData {
+	/// The ids the posts have as timeline entries.
+	pub fn ids(&self) -> Vec<&str> {
+		match self {
+			Self::Statuses(items, _) => items.iter().map(|s| s.id.as_str()).collect(),
+			Self::Notifications(items, _) => items.iter().map(|n| n.id.as_str()).collect(),
+			Self::Conversations(items, _) => {
+				items.iter().filter_map(|c| c.last_status.as_ref()).map(|s| s.id.as_str()).collect()
+			}
+		}
+	}
+
+	fn next_max_id(&self) -> Option<String> {
+		match self {
+			Self::Statuses(_, next) | Self::Notifications(_, next) | Self::Conversations(_, next) => next.clone(),
+		}
+	}
+
+	/// Adds the page after this one, leaving out what's already here, such as a pinned post.
+	fn append(&mut self, older: Self) {
+		let seen: HashSet<String> = self.ids().into_iter().map(ToOwned::to_owned).collect();
+		match (self, older) {
+			(Self::Statuses(items, next), Self::Statuses(older, older_next)) => {
+				items.extend(older.into_iter().filter(|s| !seen.contains(&s.id)));
+				*next = older_next;
+			}
+			(Self::Notifications(items, next), Self::Notifications(older, older_next)) => {
+				items.extend(older.into_iter().filter(|n| !seen.contains(&n.id)));
+				*next = older_next;
+			}
+			(Self::Conversations(items, next), Self::Conversations(older, older_next)) => {
+				items.extend(older);
+				*next = older_next;
+			}
+			_ => {}
+		}
+	}
+}
+
+/// How many pages to go back through for what a timeline missed.
+const MAX_CATCH_UP_PAGES: usize = 10;
+
 /// Tag mutes live in a filter Fedra owns, so unmuting never touches filters the user made.
 const MUTED_TAGS_FILTER: &str = "Muted hashtags";
 
@@ -339,6 +381,36 @@ pub fn fetch_timeline(
 	result
 }
 
+/// The newest posts of `timeline_type`, back to the first that's in `known`, so none between are left out. Also says
+/// whether it got that far. With nothing known, that's a page.
+pub fn fetch_newest(
+	client: &MastodonClient,
+	access_token: &str,
+	timeline_type: &TimelineType,
+	limit: Option<u32>,
+	known: &HashSet<String>,
+) -> Result<(TimelineData, bool)> {
+	page_back_to(known, |max_id| fetch_timeline(client, access_token, timeline_type, limit, max_id))
+}
+
+fn page_back_to(
+	known: &HashSet<String>,
+	mut fetch: impl FnMut(Option<&str>) -> Result<TimelineData>,
+) -> Result<(TimelineData, bool)> {
+	let mut data = fetch(None)?;
+	for page in 1.. {
+		if known.is_empty() || data.ids().into_iter().any(|id| known.contains(id)) {
+			break;
+		}
+		let Some(max_id) = data.next_max_id() else { break };
+		if page == MAX_CATCH_UP_PAGES {
+			return Ok((data, false));
+		}
+		data.append(fetch(Some(&max_id))?);
+	}
+	Ok((data, true))
+}
+
 /// The thread around `focus`, which is already known, so only its context is fetched.
 pub fn fetch_thread(client: &MastodonClient, access_token: &str, focus: Status) -> Result<TimelineData> {
 	client.get_status_context(access_token, &focus.id).map(|context| prepare_thread_timeline(focus, context))
@@ -563,4 +635,64 @@ pub fn unmute_tag(client: &MastodonClient, access_token: &str, name: &str) -> Re
 		}
 	}
 	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use std::collections::HashSet;
+
+	use super::{MAX_CATCH_UP_PAGES, TimelineData, page_back_to};
+	use crate::mastodon::Status;
+
+	/// Two posts a page, counting down from 100.
+	fn page(max_id: Option<&str>) -> TimelineData {
+		let newest = max_id.map_or(100, |id| id.parse::<u32>().unwrap() - 1);
+		let statuses: Vec<Status> = [newest, newest - 1]
+			.map(|id| {
+				serde_json::from_value(serde_json::json!({
+					"id": id.to_string(),
+					"content": "",
+					"created_at": "",
+					"spoiler_text": "",
+					"visibility": "public",
+					"reblogs_count": 0,
+					"favourites_count": 0,
+					"replies_count": 0,
+					"account": { "id": "1", "username": "ann", "acct": "ann", "display_name": "", "url": "" },
+				}))
+				.unwrap()
+			})
+			.into();
+		TimelineData::Statuses(statuses, Some((newest - 1).to_string()))
+	}
+
+	fn fetched(known: &[&str]) -> (usize, bool) {
+		let known: HashSet<String> = known.iter().map(ToString::to_string).collect();
+		let (data, complete) = page_back_to(&known, |max_id| Ok(page(max_id))).unwrap();
+		(data.ids().len(), complete)
+	}
+
+	#[test]
+	fn pages_back_to_a_known_post() {
+		assert_eq!(fetched(&["95", "94"]), (6, true));
+		assert_eq!(fetched(&["100"]), (2, true));
+	}
+
+	#[test]
+	fn a_timeline_with_nothing_known_gets_one_page() {
+		assert_eq!(fetched(&[]), (2, true));
+	}
+
+	#[test]
+	fn says_when_it_gives_up() {
+		assert_eq!(fetched(&["1"]), (2 * MAX_CATCH_UP_PAGES, false));
+	}
+
+	#[test]
+	fn a_failed_page_fails_the_whole_refresh() {
+		let known = HashSet::from(["1".to_string()]);
+		let result =
+			page_back_to(&known, |max_id| if max_id.is_some() { anyhow::bail!("offline") } else { Ok(page(max_id)) });
+		assert!(result.is_err());
+	}
 }

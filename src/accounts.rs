@@ -236,14 +236,7 @@ pub fn switch_to_account(
 					}
 				}
 				state.timeline_manager.open(t.clone());
-				match t {
-					TimelineType::Search { query, search_type } => {
-						if let Some(requests) = state.requests() {
-							search(&requests, query, search_type, Some(u32::from(state.config.fetch_limit)), None);
-						}
-					}
-					_ => timelines::refresh(state, t),
-				}
+				load(state, t);
 			}
 			loaded_saved = state.config.restore_open_timelines;
 		}
@@ -269,6 +262,19 @@ pub fn switch_to_account(
 					timelines::refresh(state, t);
 				}
 			}
+		}
+	} else {
+		// Nothing arrived while another account was shown, and whatever was still loading then was dropped.
+		let user_id = state.current_user_id.clone();
+		let behind: Vec<TimelineType> = state
+			.timeline_manager
+			.timelines()
+			.iter()
+			.filter(|t| t.timeline_type.fed_by(user_id.as_deref()).is_some() || t.known().is_empty())
+			.map(|t| t.timeline_type.clone())
+			.collect();
+		for timeline_type in behind {
+			load(state, timeline_type);
 		}
 	}
 	apply_streaming_setting(state);
@@ -304,6 +310,17 @@ pub fn switch_to_account(
 		for command in held {
 			let _ = handles.ui_tx.send(command);
 		}
+	}
+}
+
+fn load(state: &mut AppState, timeline_type: TimelineType) {
+	match timeline_type {
+		TimelineType::Search { query, search_type } => {
+			if let Some(requests) = state.requests() {
+				search(&requests, query, search_type, Some(u32::from(state.config.fetch_limit)), None);
+			}
+		}
+		_ => timelines::refresh(state, timeline_type),
 	}
 }
 

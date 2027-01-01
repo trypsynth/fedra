@@ -31,11 +31,10 @@ use crate::{
 };
 
 /// Refreshes the current timeline by re-fetching from the network.
-pub(super) fn refresh_timeline(state: &AppState, live_region: &crate::ui::timeline_list::TimelineList) {
-	let timeline_type = match state.timeline_manager.active() {
-		Some(t) => t.timeline_type.clone(),
-		None => return,
-	};
+pub(super) fn refresh_timeline(state: &mut AppState, live_region: &crate::ui::timeline_list::TimelineList) {
+	let Some(active) = state.timeline_manager.active_mut() else { return };
+	active.cleared = false;
+	let timeline_type = active.timeline_type.clone();
 	if state.requests().is_some() {
 		timelines::refresh(state, timeline_type);
 	} else {
@@ -43,16 +42,23 @@ pub(super) fn refresh_timeline(state: &AppState, live_region: &crate::ui::timeli
 	}
 }
 
-/// Re-fetches timelines whose stream is not currently connected.
+/// Re-fetches timelines whose stream is not currently connected, or that are still missing posts from when it wasn't.
 ///
 /// A connected stream already delivers everything, so polling it would just be
 /// duplicate traffic. Timelines on instances without working streaming never
 /// report connected, so they are the ones this covers.
-pub(super) fn poll_streamable_timelines(state: &AppState) {
+pub(super) fn poll_streamable_timelines(state: &mut AppState) {
+	let mut behind = Vec::new();
 	for timeline in state.timeline_manager.timelines() {
-		if !timeline.stream_connected && timeline.timeline_type.stream_params().is_some() {
-			timelines::refresh(state, timeline.timeline_type.clone());
+		let timeline_type = &timeline.timeline_type;
+		let missing_posts =
+			timeline.missed_since.is_some() && timeline_type.fed_by(state.current_user_id.as_deref()).is_some();
+		if missing_posts || (!timeline.stream_connected && timeline_type.stream_params().is_some()) {
+			behind.push(timeline_type.clone());
 		}
+	}
+	for timeline_type in behind {
+		timelines::refresh(state, timeline_type);
 	}
 }
 
@@ -306,6 +312,8 @@ pub(super) fn clear(ctx: &mut UiCommandContext<'_>, all: bool) {
 	let active_index = state.timeline_manager.active_index();
 	for (index, timeline) in state.timeline_manager.iter_mut().enumerate() {
 		if all || index == active_index {
+			timeline.seen = timeline.known();
+			timeline.cleared = true;
 			timeline.entries.clear();
 			timeline.selected_index = None;
 			timeline.selected_id = None;

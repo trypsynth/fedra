@@ -1,10 +1,11 @@
-use std::time::Instant;
+use std::{collections::HashSet, time::Instant};
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
 	config::{Config, ContentWarningDisplay, DisplayNameEmojiMode, SortOrder},
 	mastodon::{Account, FilterContext, Notification, SearchType, Status, Tag},
+	read_position::is_older,
 	streaming::StreamHandle,
 	template::{DEFAULT_BOOST_TEMPLATE, DEFAULT_FAVORITE_TEMPLATE, DEFAULT_POST_TEMPLATE, DEFAULT_QUOTE_TEMPLATE},
 };
@@ -103,6 +104,16 @@ impl TimelineType {
 			| Self::Search { .. }
 			| Self::Hashtag { .. }
 			| Self::InstanceLocal { .. } => None,
+		}
+	}
+
+	/// The timeline whose stream brings new posts to this one, which for most that update live is itself. `user_id` is
+	/// the signed-in user's.
+	pub fn fed_by(&self, user_id: Option<&str>) -> Option<Self> {
+		match self {
+			Self::Mentions => Some(Self::Notifications),
+			Self::User { id, .. } if Some(id.as_str()) == user_id => Some(Self::Home),
+			_ => self.stream_params().map(|_| self.clone()),
 		}
 	}
 
@@ -312,6 +323,15 @@ pub struct Timeline {
 	pub pending_find_prev: bool,
 	/// A post to select once it loads, such as where the user left off last session.
 	pub restore: Option<Restore>,
+	/// The posts last fetched as the newest, and any the user has cleared, which aren't all in `entries`.
+	pub seen: HashSet<String>,
+	/// Whether the user emptied the timeline, so only posts newer than those belong in it until they refresh it.
+	pub cleared: bool,
+	/// What was known when new posts stopped arriving, while there may be some after it that were missed.
+	pub missed_since: Option<HashSet<String>>,
+	/// `missed_since` while what was missed is being fetched.
+	pub catching_up: Option<HashSet<String>>,
+	pub last_reconnect: Option<Instant>,
 }
 
 /// Finding a post in a timeline, loading older pages for it if the user allows that.
@@ -340,7 +360,7 @@ impl Timeline {
 		}
 	}
 
-	pub const fn new(timeline_type: TimelineType) -> Self {
+	pub fn new(timeline_type: TimelineType) -> Self {
 		Self {
 			timeline_type,
 			entries: Vec::new(),
@@ -356,6 +376,93 @@ impl Timeline {
 			pending_find_next: false,
 			pending_find_prev: false,
 			restore: None,
+			seen: HashSet::new(),
+			cleared: false,
+			missed_since: None,
+			catching_up: None,
+			last_reconnect: None,
+		}
+	}
+
+	/// How many pinned posts lead a user timeline, which new posts go after. Elsewhere `pinned` only marks the user's own
+	/// pins, which don't lead the timeline.
+	pub fn pinned_count(&self) -> usize {
+		if !matches!(self.timeline_type, TimelineType::User { .. }) {
+			return 0;
+		}
+		self.entries.iter().take_while(|entry| entry.as_status().is_some_and(|s| s.pinned)).count()
+	}
+
+	/// Every post the timeline has had, apart from leading pinned ones, which say nothing about how up to date it is.
+	pub fn known(&self) -> HashSet<String> {
+		let entries = self.entries.iter().skip(self.pinned_count()).map(|entry| entry.id().to_string());
+		self.seen.iter().cloned().chain(entries).collect()
+	}
+
+	/// Notes that new posts have stopped arriving, for the next refresh to fetch everything since.
+	pub fn mark_missed(&mut self) {
+		if self.missed_since.is_none() {
+			self.missed_since = Some(self.known());
+		}
+	}
+
+	/// The posts a refresh has to get back to for nothing to be missing.
+	pub fn start_catching_up(&mut self) -> HashSet<String> {
+		if self.catching_up.is_none() {
+			self.catching_up = self.missed_since.take();
+		}
+		self.catching_up.clone().unwrap_or_else(|| self.known())
+	}
+
+	/// Leaves what was missed for the next refresh, when this one didn't get it.
+	pub fn stop_catching_up(&mut self) {
+		if let Some(known) = self.catching_up.take() {
+			self.missed_since = Some(known);
+		}
+	}
+
+	/// Takes out any post from here or `page` that the other has a later one from the same conversation than.
+	fn keep_latest_of_each_conversation(&mut self, page: &mut Vec<TimelineEntry>) {
+		let superseded = |entry: &TimelineEntry, others: &[TimelineEntry]| {
+			let conversation = entry.as_status().and_then(|s| s.conversation_id.as_deref());
+			conversation.is_some()
+				&& others.iter().any(|other| {
+					other.as_status().and_then(|s| s.conversation_id.as_deref()) == conversation
+						&& is_older(entry.id(), other.id())
+				})
+		};
+		page.retain(|entry| !superseded(entry, &self.entries));
+		self.entries.retain(|entry| !superseded(entry, page));
+	}
+
+	/// Adds the newest posts, `page`, to the timeline, each beside its neighbors in the page. What's already there stays,
+	/// so the user keeps their place.
+	pub fn merge_newest(&mut self, mut page: Vec<TimelineEntry>) {
+		if self.cleared {
+			let known = self.catching_up.clone().unwrap_or_else(|| self.known());
+			let first_known = page.iter().position(|entry| known.contains(entry.id()));
+			page.truncate(first_known.unwrap_or(page.len()));
+		}
+		if self.timeline_type == TimelineType::Direct {
+			self.keep_latest_of_each_conversation(&mut page);
+		}
+		let pinned = self.pinned_count();
+		// Posts that have streamed in since the gap go above it.
+		let gap = self.catching_up.as_ref().map_or(pinned, |known| {
+			let old = self.entries.iter().skip(pinned).position(|entry| known.contains(entry.id()));
+			old.map_or(self.entries.len(), |index| pinned + index)
+		});
+		let entries = &mut self.entries;
+		let mut at = page
+			.iter()
+			.rev()
+			.find_map(|entry| entries.iter().position(|e| e.id() == entry.id()))
+			.map_or(gap, |index| index + 1);
+		for entry in page.into_iter().rev() {
+			match entries.iter().position(|e| e.id() == entry.id()) {
+				Some(index) => at = index,
+				None => entries.insert(at, entry),
+			}
 		}
 	}
 
@@ -368,6 +475,8 @@ impl Timeline {
 		self.loading_more_in_background = false;
 		self.pending_find_next = false;
 		self.pending_find_prev = false;
+		self.stop_catching_up();
+		self.mark_missed();
 	}
 
 	pub fn find_next(&self, start_index: usize, config: &Config) -> Option<usize> {
@@ -547,7 +656,75 @@ impl Default for TimelineManager {
 
 #[cfg(test)]
 mod tests {
-	use super::TimelineType;
+	use super::{Timeline, TimelineEntry, TimelineType};
+	use crate::mastodon::Tag;
+
+	fn entries(ids: &[&str]) -> Vec<TimelineEntry> {
+		ids.iter()
+			.map(|id| serde_json::from_value::<Tag>(serde_json::json!({ "name": id, "url": "" })).unwrap())
+			.map(TimelineEntry::Hashtag)
+			.collect()
+	}
+
+	fn timeline(ids: &[&str]) -> Timeline {
+		let mut timeline = Timeline::new(TimelineType::Home);
+		timeline.entries = entries(ids);
+		timeline
+	}
+
+	fn ids(timeline: &Timeline) -> Vec<&str> {
+		timeline.entries.iter().map(TimelineEntry::id).collect()
+	}
+
+	#[test]
+	fn missed_posts_go_below_those_streamed_since() {
+		let mut home = timeline(&["2", "1"]);
+		home.mark_missed();
+		home.entries.splice(0..0, entries(&["6", "5"]));
+		assert!(!home.start_catching_up().contains("5"));
+		home.merge_newest(entries(&["5", "4", "3", "2", "1"]));
+		assert_eq!(ids(&home), ["6", "5", "4", "3", "2", "1"]);
+	}
+
+	#[test]
+	fn missed_posts_with_no_neighbors_fill_the_gap() {
+		let mut home = timeline(&["1"]);
+		home.mark_missed();
+		home.entries.splice(0..0, entries(&["9"]));
+		home.start_catching_up();
+		home.merge_newest(entries(&["8", "7"]));
+		assert_eq!(ids(&home), ["9", "8", "7", "1"]);
+	}
+
+	#[test]
+	fn a_failed_catch_up_is_tried_from_the_same_place() {
+		let mut home = timeline(&["1"]);
+		home.mark_missed();
+		home.start_catching_up();
+		home.entries.splice(0..0, entries(&["3"]));
+		home.mark_missed();
+		home.stop_catching_up();
+		assert!(!home.start_catching_up().contains("3"));
+	}
+
+	#[test]
+	fn a_cleared_timeline_only_gets_newer_posts() {
+		let mut home = timeline(&[]);
+		home.seen = ["2", "1"].map(String::from).into();
+		home.cleared = true;
+		home.merge_newest(entries(&["4", "3", "2", "1", "0"]));
+		assert_eq!(ids(&home), ["4", "3"]);
+	}
+
+	#[test]
+	fn mentions_and_sent_are_fed_by_other_streams() {
+		let sent = TimelineType::User { id: "me".to_string(), name: "Sent".to_string() };
+		assert_eq!(sent.fed_by(Some("me")), Some(TimelineType::Home));
+		assert_eq!(sent.fed_by(Some("you")), None);
+		assert_eq!(TimelineType::Mentions.fed_by(None), Some(TimelineType::Notifications));
+		assert_eq!(TimelineType::Local.fed_by(None), Some(TimelineType::Local));
+		assert_eq!(TimelineType::Bookmarks.fed_by(None), None);
+	}
 
 	#[test]
 	fn only_the_fast_public_timelines_forget_their_position() {

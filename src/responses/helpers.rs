@@ -25,11 +25,11 @@ pub fn spoken_failure(prefix: &str, err: &anyhow::Error) -> String {
 
 /// Re-fetches all open user timelines belonging to the current account so that
 /// pinned-post ordering reflects the latest pin state.
-pub(super) fn refresh_own_user_timelines(state: &AppState) {
-	let Some(current_user_id) = &state.current_user_id else { return };
+pub(super) fn refresh_own_user_timelines(state: &mut AppState) {
+	let Some(current_user_id) = state.current_user_id.clone() else { return };
 	for tt in state.timeline_manager.open_timeline_types() {
 		if let crate::timeline::TimelineType::User { ref id, .. } = tt
-			&& id == current_user_id
+			&& *id == current_user_id
 		{
 			refresh(state, tt);
 		}

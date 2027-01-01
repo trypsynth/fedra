@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::{
 	NetworkResponseContext,
 	helpers::{merge_status_snapshots, summarize_api_error},
@@ -6,7 +8,7 @@ use super::{
 use crate::{
 	AppState, UiCommand,
 	mastodon::{SearchResults, SearchType, Status},
-	network::{TimelineData, fetch_thread, fetch_timeline},
+	network::{TimelineData, fetch_newest, fetch_thread, fetch_timeline},
 	read_position::{MAX_RESTORE_PAGES, is_older},
 	timeline::{Timeline, TimelineEntry, TimelineType},
 	ui::{
@@ -30,12 +32,54 @@ pub fn fetch(requests: &Requests, timeline_type: TimelineType, limit: Option<u32
 	);
 }
 
-/// Loads the newest page of `timeline_type`, as many posts as the user asked for, if there's an
-/// account to load it for.
-pub fn refresh(state: &AppState, timeline_type: TimelineType) {
-	if let Some(requests) = state.requests() {
-		fetch(&requests, timeline_type, Some(u32::from(state.config.fetch_limit)), None);
-	}
+/// Loads the newest posts of `timeline_type`, going back to ones it already has, if there's an account to load them
+/// for. A timeline with none gets as many as the user asked for.
+pub fn refresh(state: &mut AppState, timeline_type: TimelineType) {
+	let Some(requests) = state.requests() else { return };
+	let limit = Some(u32::from(state.config.fetch_limit));
+	let (known, fills_gap) = state
+		.timeline_manager
+		.get_mut(&timeline_type)
+		.map(|timeline| (timeline.start_catching_up(), timeline.catching_up.is_some()))
+		.unwrap_or_default();
+	// Whatever arrives between this and the stream coming up is missed, even if it's up by the answer.
+	let was_down = stream_down(state, &timeline_type);
+	let asked = timeline_type.clone();
+	let wanted = known.clone();
+	requests.request(
+		move |client, token| fetch_newest(client, token, &asked, limit, &wanted),
+		move |ctx, result| match result {
+			Ok((data, complete)) => {
+				loaded(ctx, &timeline_type, data, None);
+				if let Some(timeline) = ctx.state.timeline_manager.get_mut(&timeline_type) {
+					if fills_gap {
+						timeline.catching_up = None;
+					}
+					if was_down && timeline.catching_up.is_none() {
+						timeline.missed_since = Some(known.union(&timeline.seen).cloned().collect());
+					}
+				}
+				if was_down && !stream_down(ctx.state, &timeline_type) {
+					refresh(ctx.state, timeline_type.clone());
+				}
+				// The public timelines can move faster than they load, so something is always missing from them.
+				if !complete && timeline_type.keeps_position() {
+					ctx.announce(&format!(
+						"{}: too many new posts to load them all, so some are missing",
+						timeline_type.display_name()
+					));
+				}
+			}
+			Err(err) => load_failed(ctx, &timeline_type, &err, false),
+		},
+	);
+}
+
+/// Whether new posts aren't arriving in `timeline_type`, which would get them from a stream.
+fn stream_down(state: &AppState, timeline_type: &TimelineType) -> bool {
+	timeline_type.fed_by(state.current_user_id.as_deref()).is_some_and(|source| {
+		!state.timeline_manager.timelines().iter().any(|t| t.timeline_type == source && t.stream_connected)
+	})
 }
 
 /// Loads the thread around `focus`, which is already known.
@@ -83,6 +127,7 @@ fn loaded(
 				.as_deref()
 				.and_then(|id| state.config.accounts.iter().find(|a| a.id == id).and_then(|a| a.user_id.clone()));
 			let current_user_id = current_user_id_string.as_deref();
+			let fetched: HashSet<String> = data.ids().into_iter().map(ToOwned::to_owned).collect();
 			let (new_entries, next_max_id): (Vec<TimelineEntry>, Option<String>) = match data {
 				TimelineData::Statuses(statuses, next) => (
 					statuses
@@ -130,7 +175,7 @@ fn loaded(
 				}
 			}
 			if max_id.is_some() {
-				let existing_ids: std::collections::HashSet<&str> =
+				let existing_ids: HashSet<&str> =
 					timeline.entries.iter().map(crate::timeline::TimelineEntry::id).collect();
 				let filtered: Vec<TimelineEntry> =
 					new_entries.into_iter().filter(|entry| !existing_ids.contains(entry.id())).collect();
@@ -146,23 +191,9 @@ fn loaded(
 				// replacing outright, so posts the user has already scrolled past (and their
 				// selection/scroll position) survive a refresh instead of being wiped by a
 				// full page of just-fetched newest posts.
-				let was_initial_load = timeline.entries.is_empty();
-				if was_initial_load {
-					timeline.entries = new_entries;
-				} else {
-					let existing_ids: std::collections::HashSet<&str> =
-						timeline.entries.iter().map(crate::timeline::TimelineEntry::id).collect();
-					let fresh: Vec<TimelineEntry> =
-						new_entries.into_iter().filter(|entry| !existing_ids.contains(entry.id())).collect();
-					// A user timeline starts with its pinned posts, which new posts go after. Elsewhere
-					// `pinned` only marks the user's own pins, which don't lead the timeline.
-					let pinned = if matches!(timeline_type, TimelineType::User { .. }) {
-						timeline.entries.iter().take_while(|entry| entry.as_status().is_some_and(|s| s.pinned)).count()
-					} else {
-						0
-					};
-					timeline.entries.splice(pinned..pinned, fresh);
-				}
+				let was_initial_load = timeline.entries.is_empty() && !timeline.cleared;
+				timeline.merge_newest(new_entries);
+				timeline.seen = fetched;
 				// Only the initial load adopts the new pagination cursor; a merge keeps the
 				// existing (older) cursor, which still points past the combined list's oldest
 				// entry for "load more".
@@ -233,6 +264,9 @@ fn load_failed(
 ) {
 	if let Some(timeline) = ctx.state.timeline_manager.get_mut(timeline_type) {
 		timeline.loading_more = false;
+		if !loading_more {
+			timeline.stop_catching_up();
+		}
 	}
 	if loading_more {
 		tracing::warn!(timeline = timeline_type.display_name(), error = format!("{err:#}"), "couldn't load more posts");

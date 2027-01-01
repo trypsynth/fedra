@@ -1,8 +1,11 @@
-use std::cell::Cell;
+use std::{
+	cell::Cell,
+	time::{Duration, Instant},
+};
 
 use wxdragon::prelude::*;
 
-use super::helpers::merge_status_snapshots;
+use super::{helpers::merge_status_snapshots, timelines::refresh};
 use crate::{
 	AppState,
 	mastodon::Status,
@@ -10,6 +13,10 @@ use crate::{
 	timeline::{TimelineEntry, TimelineType},
 	ui::menu::update_menu_labels,
 };
+
+/// How long after catching up with one reconnect to leave the next one's to the refresh timer, so a server that keeps
+/// dropping the connection isn't sent a request every time.
+const RECONNECT_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Processes streaming events from WebSocket connections.
 pub fn process_stream_events(
@@ -25,6 +32,8 @@ pub fn process_stream_events(
 	let mut mention_forwards: Vec<Box<crate::mastodon::Notification>> = Vec::new();
 	let mut own_post_forwards: Vec<Box<Status>> = Vec::new();
 	let mut deleted_ids: Vec<String> = Vec::new();
+	let mut disconnected: Vec<TimelineType> = Vec::new();
+	let mut reconnected: Vec<TimelineType> = Vec::new();
 	let mut new_post_alerts: Vec<(TimelineType, Status)> = Vec::new();
 	let timeline_sounds = state.active_account().map(|a| a.timeline_sounds.clone()).unwrap_or_default();
 	let notifying_timelines = state.active_account().map(|a| a.notifying_timelines.clone()).unwrap_or_default();
@@ -144,17 +153,39 @@ pub fn process_stream_events(
 				streaming::StreamEvent::Connected(timeline_type) => {
 					if timeline.timeline_type == timeline_type {
 						timeline.stream_connected = true;
+						if timeline.missed_since.is_some()
+							&& timeline.last_reconnect.is_none_or(|last| last.elapsed() >= RECONNECT_INTERVAL)
+						{
+							timeline.last_reconnect = Some(Instant::now());
+							reconnected.push(timeline_type);
+						}
 					}
 				}
 				streaming::StreamEvent::Disconnected(timeline_type) => {
 					if timeline.timeline_type == timeline_type {
 						timeline.stream_connected = false;
+						timeline.mark_missed();
+						disconnected.push(timeline_type);
 					}
 				}
 			}
 		}
 	}
 	crate::notifications::notify_new_posts(state, &new_post_alerts);
+	// Before anything streamed is passed on to other timelines, since it's newer than what they missed.
+	let mut missed = Vec::new();
+	for timeline in state.timeline_manager.iter_mut() {
+		let Some(source) = timeline.timeline_type.fed_by(state.current_user_id.as_deref()) else { continue };
+		if disconnected.contains(&source) {
+			timeline.mark_missed();
+		}
+		if timeline.missed_since.is_some() && reconnected.contains(&source) {
+			missed.push(timeline.timeline_type.clone());
+		}
+	}
+	for timeline_type in missed {
+		refresh(state, timeline_type);
+	}
 	if !mention_forwards.is_empty()
 		&& let Some(mentions_tl) = state.timeline_manager.get_mut(&TimelineType::Mentions)
 	{
