@@ -22,6 +22,7 @@ pub use timelines::search;
 
 use crate::{
 	UiCommand,
+	timeline::{Timeline, TimelineManager},
 	ui::{
 		commands::{UiCommandContext, handle_ui_command},
 		menu::update_menu_labels,
@@ -32,9 +33,13 @@ use crate::{
 pub type NetworkResponseContext<'a> = UiCommandContext<'a>;
 
 impl NetworkResponseContext<'_> {
+	/// Says `message`, naming the account it's about when that isn't the one shown.
 	fn announce(&self, message: &str) {
 		tracing::debug!(message, "announcing");
-		self.live_region.announce(message);
+		match &self.away {
+			Some(away) => self.live_region.announce(&format!("{}: {message}", away.handle)),
+			None => self.live_region.announce(message),
+		}
 	}
 
 	fn announce_failure(&self, prefix: &str, err: &anyhow::Error) {
@@ -46,13 +51,36 @@ impl NetworkResponseContext<'_> {
 		handle_ui_command(cmd, self);
 	}
 
+	/// Runs `cmd` in the account this answer is for, waiting until the user switches back to it if they've left.
+	fn dispatch_for_account(&mut self, cmd: UiCommand) {
+		if let Some(away) = &self.away {
+			self.state.held_commands.entry(away.account_id.clone()).or_default().push(cmd);
+		} else {
+			self.dispatch(cmd);
+		}
+	}
+
+	/// The open timelines of the account this answer is for.
+	fn timelines(&mut self) -> impl Iterator<Item = &mut Timeline> {
+		let manager = match &self.away {
+			Some(away) => self.state.account_timelines.get_mut(&away.account_id),
+			None => Some(&mut self.state.timeline_manager),
+		};
+		manager.into_iter().flat_map(TimelineManager::iter_mut)
+	}
+
 	/// Redraws the active timeline so entry changes reach the screen reader.
 	fn refresh_active_timeline(&mut self) {
+		if self.away.is_some() {
+			return;
+		}
 		self.state.redraw_active_timeline(&self.timeline_list, self.suppress_selection);
 	}
 
 	fn refresh_menu_labels(&self) {
-		if let Some(mb) = self.frame.get_menu_bar() {
+		if self.away.is_none()
+			&& let Some(mb) = self.frame.get_menu_bar()
+		{
 			update_menu_labels(&mb, self.state);
 		}
 	}

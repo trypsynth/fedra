@@ -223,6 +223,9 @@ pub fn note_saved(ctx: &NetworkResponseContext<'_>, target_name: &str, result: R
 
 /// Brings any open profile or user list up to date with `rel`.
 fn show_relationship(ctx: &NetworkResponseContext<'_>, rel: &Relationship) {
+	if ctx.away.is_some() {
+		return;
+	}
 	if let Some(dlg) = &ctx.state.profile_dialog {
 		dlg.update_relationship(rel);
 	}
@@ -282,7 +285,7 @@ fn credentials_fetched(ctx: &NetworkResponseContext<'_>, account: &Account, max_
 		move |frame| dialogs::show_profile_edit_dialog(frame, &account, max_profile_fields, &languages),
 		|ctx, update| {
 			if let Some(requests) = ctx.requests() {
-				requests.request(
+				requests.write(
 					move |client, token| update_profile(client, token, &update),
 					|ctx, result| match result {
 						Ok(account) => profile_updated(ctx, account),
@@ -296,6 +299,9 @@ fn credentials_fetched(ctx: &NetworkResponseContext<'_>, account: &Account, max_
 
 fn profile_updated(ctx: &mut NetworkResponseContext<'_>, account: Account) {
 	ctx.announce("Profile updated");
+	if ctx.away.is_some() {
+		return;
+	}
 	remember_posting_defaults(ctx.state, account);
 	let _ = ctx.state.save_config();
 	let _ = ctx.ui_tx.send(UiCommand::Refresh);

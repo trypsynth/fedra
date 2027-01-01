@@ -4,7 +4,7 @@ use wx_utils::tasks::spawn_for;
 use wxdragon::prelude::*;
 
 use super::{
-	UiCommand, UiCommandContext, deferred, handle_ui_command,
+	Requests, UiCommand, UiCommandContext, deferred, handle_ui_command,
 	selection::{foreign_url, get_selected_entry, get_selected_status},
 };
 use crate::{
@@ -91,7 +91,7 @@ fn send_status_action(
 		ctx.live_region.announce("No post selected");
 		return;
 	};
-	let Some(session) = state.session() else {
+	let Some(requests) = ctx.requests() else {
 		ctx.live_region.announce("Network not available");
 		return;
 	};
@@ -105,8 +105,7 @@ fn send_status_action(
 	};
 	let foreign = foreign_url(state, target.url.as_ref());
 	let status_id = target.id.clone();
-	ctx.handles.request(
-		&session,
+	requests.write(
 		move |client, token| {
 			let status_id = match foreign {
 				Some(url) => resolve_status(client, token, &url)?.id,
@@ -146,27 +145,28 @@ pub(super) fn compose(
 	operation: PostOperation,
 	show: impl FnOnce(&Frame) -> Option<(dialogs::PostResult, dialogs::ComposeDialogConfig)> + 'static,
 ) {
-	deferred::dialog_some(ctx, show, move |ctx, (last_result, config)| {
-		send(ctx, PendingPost { config, operation, last_result });
-	});
-}
-
-fn send(ctx: &mut UiCommandContext<'_>, post: PendingPost) {
+	// From before the dialog opens, since a global shortcut can switch accounts while it's open.
 	let Some(requests) = ctx.requests() else {
 		ctx.live_region.announce("Network not available");
 		return;
 	};
+	deferred::dialog_some(ctx, show, move |ctx, (last_result, config)| {
+		send(ctx, &requests, PendingPost { config, operation, last_result });
+	});
+}
+
+fn send(ctx: &mut UiCommandContext<'_>, requests: &Requests, post: PendingPost) {
 	let (operation, result) = (post.operation.clone(), post.last_result.clone());
 	let id = ctx.state.keep_pending_post(post);
 	match operation {
-		PostOperation::NewPost => statuses::post(&requests, id, post_result_to_data(result, None)),
+		PostOperation::NewPost => statuses::post(requests, id, post_result_to_data(result, None)),
 		PostOperation::Quote { quoted_status_id } => {
-			statuses::post(&requests, id, post_result_to_data(result, Some(quoted_status_id)));
+			statuses::post(requests, id, post_result_to_data(result, Some(quoted_status_id)));
 		}
 		PostOperation::Reply { target } => {
-			statuses::reply(&requests, id, target, post_result_to_data(result, None));
+			statuses::reply(requests, id, target, post_result_to_data(result, None));
 		}
-		PostOperation::Edit { status_id } => statuses::edit(&requests, id, status_id, status_edit(result)),
+		PostOperation::Edit { status_id } => statuses::edit(requests, id, status_id, status_edit(result)),
 	}
 }
 

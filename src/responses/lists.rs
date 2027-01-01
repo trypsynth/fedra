@@ -27,6 +27,19 @@ fn request<T: Send + 'static>(
 	});
 }
 
+/// Like [`request`], for a change the user made.
+fn write<T: Send + 'static>(
+	requests: &Requests,
+	request: impl FnOnce(&MastodonClient, &str) -> Result<T> + Send + 'static,
+	done: impl FnOnce(&mut NetworkResponseContext<'_>, T) + 'static,
+) {
+	requests.write(request, move |ctx, result| match result {
+		Ok(value) => done(ctx, value),
+		Err(err) if ctx.away.is_some() => ctx.announce_failure("Failed to change a list", &err),
+		Err(err) => operation_failed(ctx, &err),
+	});
+}
+
 /// Fetches the account's lists, for whichever of adding a user, managing the lists or opening one
 /// is waiting for them.
 pub fn fetch(requests: &Requests) {
@@ -37,7 +50,7 @@ pub fn fetch(requests: &Requests) {
 }
 
 pub fn create(requests: &Requests, title: String, policy: String, exclusive: bool) {
-	request(
+	write(
 		requests,
 		move |client, token| client.create_list(token, &title, &policy, exclusive),
 		|ctx, list| changed(ctx, &format!("List '{}' created", list.title)),
@@ -45,7 +58,7 @@ pub fn create(requests: &Requests, title: String, policy: String, exclusive: boo
 }
 
 pub fn update(requests: &Requests, id: String, title: String, policy: String, exclusive: bool) {
-	request(
+	write(
 		requests,
 		move |client, token| client.update_list(token, &id, &title, &policy, exclusive),
 		|ctx, list| changed(ctx, &format!("List '{}' updated", list.title)),
@@ -53,7 +66,7 @@ pub fn update(requests: &Requests, id: String, title: String, policy: String, ex
 }
 
 pub fn delete(requests: &Requests, id: String) {
-	request(requests, move |client, token| client.delete_list(token, &id), |ctx, ()| changed(ctx, "List deleted"));
+	write(requests, move |client, token| client.delete_list(token, &id), |ctx, ()| changed(ctx, "List deleted"));
 }
 
 /// Fetches a list's members, for the open members dialog or a new one.
@@ -77,7 +90,7 @@ pub fn fetch_account_lists(requests: &Requests, account_id: String) {
 }
 
 pub fn add_member(requests: &Requests, list_id: String, account_id: String) {
-	request(
+	write(
 		requests,
 		move |client, token| client.add_list_accounts(token, &list_id, slice::from_ref(&account_id)),
 		|ctx, ()| membership_changed(ctx, "Member added"),
@@ -85,7 +98,7 @@ pub fn add_member(requests: &Requests, list_id: String, account_id: String) {
 }
 
 pub fn remove_member(requests: &Requests, list_id: String, account_id: String) {
-	request(
+	write(
 		requests,
 		move |client, token| client.remove_list_accounts(token, &list_id, slice::from_ref(&account_id)),
 		|ctx, ()| membership_changed(ctx, "Member removed"),
@@ -127,7 +140,9 @@ fn fetched(ctx: &mut NetworkResponseContext<'_>, lists: Vec<List>) {
 /// Announces a change to the set of lists and refetches it.
 fn changed(ctx: &NetworkResponseContext<'_>, message: &str) {
 	ctx.announce(message);
-	if let Some(requests) = ctx.requests() {
+	if ctx.away.is_none()
+		&& let Some(requests) = ctx.requests()
+	{
 		fetch(&requests);
 	}
 }
@@ -151,7 +166,8 @@ fn account_lists_fetched(ctx: &NetworkResponseContext<'_>, account_id: String, l
 
 fn membership_changed(ctx: &NetworkResponseContext<'_>, message: &str) {
 	ctx.announce(message);
-	if let Some(dlg) = &ctx.state.manage_list_members_dialog
+	if ctx.away.is_none()
+		&& let Some(dlg) = &ctx.state.manage_list_members_dialog
 		&& let Some(requests) = ctx.requests()
 	{
 		fetch_members(&requests, dlg.get_list_id().to_string());

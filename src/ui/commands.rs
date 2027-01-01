@@ -372,8 +372,16 @@ pub struct UiCommandContext<'a> {
 	pub tray_hidden: &'a Cell<bool>,
 	pub shortcuts_cell: &'a RefCell<ShortcutsConfig>,
 	pub ui_tx: &'a UiCommandSender,
+	/// Set while handling the answer to something the user did in an account that's no longer the one shown.
+	pub away: Option<Away>,
 	/// What this context was made from, for UI tasks that need one of their own later.
 	pub handles: &'a UiHandles,
+}
+
+/// An account that isn't the one shown.
+pub struct Away {
+	pub account_id: String,
+	pub handle: String,
 }
 
 impl UiCommandContext<'_> {
@@ -403,6 +411,33 @@ impl Requests {
 		G: FnOnce(&mut UiCommandContext<'_>, T) + 'static,
 	{
 		self.handles.request(&self.session, request, then);
+	}
+
+	/// Like [`Self::request`], for something the user did, which they hear the outcome of even after switching
+	/// accounts. `then` still gets the answer, in a context that says which account is [`Away`].
+	pub fn write<T, F, G>(&self, request: F, then: G)
+	where
+		F: FnOnce(&MastodonClient, &str) -> T + Send + 'static,
+		T: Send + 'static,
+		G: FnOnce(&mut UiCommandContext<'_>, T) + 'static,
+	{
+		let answer = self.session.queued(request);
+		let (handles, account_id) = (self.handles.clone(), self.session.account_id().to_owned());
+		spawn_for(&self.handles.frame, async move {
+			let answer = answer.await;
+			handles
+				.with_ctx(|ctx| {
+					if ctx.state.active_account().is_none_or(|active| active.id != account_id) {
+						// Nobody is left to tell about an account that has been removed.
+						let Some(account) = ctx.state.config.accounts.iter().find(|a| a.id == account_id) else {
+							return;
+						};
+						ctx.away = Some(Away { account_id, handle: account.full_handle() });
+					}
+					then(ctx, answer);
+				})
+				.await;
+		});
 	}
 }
 
@@ -439,6 +474,7 @@ impl UiHandles {
 			tray_hidden: &self.tray_hidden,
 			shortcuts_cell: &self.shortcuts_cell,
 			ui_tx: &self.ui_tx,
+			away: None,
 			handles: self,
 		}
 	}

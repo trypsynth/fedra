@@ -178,7 +178,7 @@ pub fn handle_action(
 			let Some(note) = prompt_for_note(parent, account.display_name_or_username(), current) else { return };
 			let account_id = account.id.clone();
 			let target_name = account.display_name_or_username().to_string();
-			requests.request(
+			requests.write(
 				move |client, token| client.set_account_note(token, &account_id, &note),
 				move |ctx, result| note_saved(ctx, &target_name, result),
 			);
@@ -233,7 +233,7 @@ pub fn handle_action(
 	};
 	let account_id = account.id.clone();
 	let target_name = account.display_name_or_username().to_string();
-	requests.request(
+	requests.write(
 		move |client, token| change_relationship(client, token, &account_id, action, options),
 		move |ctx, result| relationship_updated(ctx, &target_name, action, result),
 	);

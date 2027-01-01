@@ -242,19 +242,25 @@ pub fn vote(client: &MastodonClient, access_token: &str, target: Target, choices
 #[derive(Clone)]
 pub struct Session {
 	id: u64,
+	/// The config id of the account it's for.
+	account_id: String,
 	client: MastodonClient,
 	token: String,
 	writes: Queue,
 }
 
 impl Session {
-	pub fn new(client: MastodonClient, token: String) -> Self {
+	pub fn new(account_id: String, client: MastodonClient, token: String) -> Self {
 		static NEXT_ID: AtomicU64 = AtomicU64::new(0);
-		Self { id: NEXT_ID.fetch_add(1, Ordering::Relaxed), client, token, writes: Queue::new() }
+		Self { id: NEXT_ID.fetch_add(1, Ordering::Relaxed), account_id, client, token, writes: Queue::new() }
 	}
 
 	pub const fn is(&self, other: &Self) -> bool {
 		self.id == other.id
+	}
+
+	pub fn account_id(&self) -> &str {
+		&self.account_id
 	}
 
 	/// Starts `request` on a background thread, since the client blocks. Requests made this way

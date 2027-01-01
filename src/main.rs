@@ -131,6 +131,8 @@ pub(crate) struct AppState {
 	/// Posts on their way to the server, by the number their request knows them by, so each one that fails is the one reopened.
 	pub(crate) pending_posts: HashMap<u64, PendingPost>,
 	pub(crate) last_pending_post: u64,
+	/// Commands waiting for the account they're for, by its config id, to be shown again.
+	pub(crate) held_commands: HashMap<String, Vec<UiCommand>>,
 	pub(crate) pending_add_to_list_user: Option<String>,
 }
 
@@ -167,6 +169,7 @@ impl AppState {
 			pending_message_requests: None,
 			pending_posts: HashMap::new(),
 			last_pending_post: 0,
+			held_commands: HashMap::new(),
 			pending_add_to_list_user: None,
 		}
 	}

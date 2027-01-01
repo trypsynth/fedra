@@ -14,7 +14,7 @@ use crate::{
 
 /// Publishes or schedules `post`, a new post or a quote, kept as the pending post `id`.
 pub fn post(requests: &Requests, id: u64, post: PostData) {
-	requests.request(
+	requests.write(
 		move |client, token| submit(client, token, &post, None),
 		move |ctx, result| submitted(ctx, id, &POST, result),
 	);
@@ -22,7 +22,7 @@ pub fn post(requests: &Requests, id: u64, post: PostData) {
 
 /// Replies to `target` with `post`, kept as the pending post `id`.
 pub fn reply(requests: &Requests, id: u64, target: Target, post: PostData) {
-	requests.request(
+	requests.write(
 		move |client, token| network::reply(client, token, target, &post),
 		move |ctx, result| submitted(ctx, id, &REPLY, result),
 	);
@@ -30,7 +30,7 @@ pub fn reply(requests: &Requests, id: u64, target: Target, post: PostData) {
 
 /// Edits a post, with the edit kept as the pending post `id`.
 pub fn edit(requests: &Requests, id: u64, status_id: String, changes: StatusEdit) {
-	requests.request(
+	requests.write(
 		move |client, token| network::edit(client, token, &status_id, changes),
 		move |ctx, result| {
 			let pending = ctx.state.pending_posts.remove(&id);
@@ -44,7 +44,7 @@ pub fn edit(requests: &Requests, id: u64, status_id: String, changes: StatusEdit
 
 pub fn delete(requests: &Requests, status_id: String) {
 	let id = status_id.clone();
-	requests.request(
+	requests.write(
 		move |client, token| client.delete_status(token, &id),
 		move |ctx, result| match result {
 			Ok(()) => deleted(ctx, &status_id),
@@ -54,7 +54,7 @@ pub fn delete(requests: &Requests, status_id: String) {
 }
 
 pub fn vote(requests: &Requests, target: Target, choices: Vec<usize>) {
-	requests.request(move |client, token| network::vote(client, token, target, &choices), poll_voted);
+	requests.write(move |client, token| network::vote(client, token, target, &choices), poll_voted);
 }
 
 /// Fetches the text `status` was written as, then opens it for editing.
@@ -222,8 +222,8 @@ pub fn action(ctx: &mut NetworkResponseContext<'_>, action: StatusAction, result
 	let effect = effect(action);
 	match result {
 		Ok((status_id, status)) => {
-			update_status_in_timelines(ctx.state, &status_id, |s| (effect.apply)(s, &status));
-			if effect.refetch_own_timelines {
+			update_status_in_timelines(ctx, &status_id, |s| (effect.apply)(s, &status));
+			if effect.refetch_own_timelines && ctx.away.is_none() {
 				refresh_own_user_timelines(ctx.state);
 			}
 			ctx.refresh_menu_labels();
@@ -270,7 +270,7 @@ fn submitted(ctx: &mut NetworkResponseContext<'_>, id: u64, wording: &Wording, r
 		Ok(PostSubmission::Published(status)) => {
 			ctx.announce(wording.published);
 			if pending.is_some_and(|post| post.last_result.continue_thread) {
-				ctx.dispatch(UiCommand::ContinueThread(status));
+				ctx.dispatch_for_account(UiCommand::ContinueThread(status));
 			}
 		}
 		Ok(PostSubmission::Scheduled(scheduled)) => {
@@ -280,23 +280,29 @@ fn submitted(ctx: &mut NetworkResponseContext<'_>, id: u64, wording: &Wording, r
 	}
 }
 
-/// Says why `pending` didn't go out, then reopens it.
+/// Says why `pending` didn't go out, then reopens it, once its account is shown again if the user has left it.
 fn send_failed(ctx: &mut NetworkResponseContext<'_>, pending: Option<PendingPost>, failure: &str, err: &anyhow::Error) {
-	ctx.announce_failure(failure, err);
-	if let Some(post) = pending {
-		ctx.dispatch(UiCommand::RecoverDraft(Box::new(post)));
+	let Some(post) = pending else {
+		ctx.announce_failure(failure, err);
+		return;
+	};
+	if ctx.away.is_some() {
+		ctx.announce_failure(&format!("{failure}, and it will reopen when you switch back"), err);
+	} else {
+		ctx.announce_failure(failure, err);
 	}
+	ctx.dispatch_for_account(UiCommand::RecoverDraft(Box::new(post)));
 }
 
 fn deleted(ctx: &mut NetworkResponseContext<'_>, status_id: &str) {
-	remove_status_from_timelines(ctx.state, status_id);
+	remove_status_from_timelines(ctx, status_id);
 	ctx.refresh_active_timeline();
 	ctx.announce("Deleted");
 }
 
 fn edited(ctx: &mut NetworkResponseContext<'_>, status: &Status) {
 	let snapshot = status.clone();
-	update_status_in_timelines(ctx.state, &status.id, |s| *s = snapshot.clone());
+	update_status_in_timelines(ctx, &status.id, |s| *s = snapshot.clone());
 	ctx.refresh_active_timeline();
 	ctx.announce("Edited");
 }
@@ -304,7 +310,7 @@ fn edited(ctx: &mut NetworkResponseContext<'_>, status: &Status) {
 fn poll_voted(ctx: &mut NetworkResponseContext<'_>, result: Result<Poll>) {
 	match result {
 		Ok(poll) => {
-			update_poll_in_timelines(ctx.state, &poll);
+			update_poll_in_timelines(ctx, &poll);
 			ctx.refresh_active_timeline();
 			ctx.announce("Vote submitted");
 		}

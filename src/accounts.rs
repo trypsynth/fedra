@@ -119,10 +119,10 @@ pub fn switch_to_account(
 		crate::read_position::sync(state);
 		state.synced_markers.clear();
 		state.pending_message_requests = None;
+		state.pending_add_to_list_user = None;
 		if let Some(old_id) = state.config.active_account_id.clone() {
 			for timeline in state.timeline_manager.iter_mut() {
-				timeline.stream_handle = None;
-				timeline.stream_connected = false;
+				timeline.put_aside();
 			}
 			state.account_timelines.insert(old_id.clone(), std::mem::take(&mut state.timeline_manager));
 			state.account_cw_expanded.insert(old_id, std::mem::take(&mut state.cw_expanded));
@@ -158,9 +158,11 @@ pub fn switch_to_account(
 	state.max_media_description_chars = limits.as_ref().map(|l| l.max_media_description_chars);
 	state.poll_limits = limits.as_ref().map_or_else(PollLimits::default, |l| l.poll_limits.clone());
 	state.instance_languages = limits.map(|l| l.languages).unwrap_or_default();
-	if let Ok(client) = MastodonClient::new(url) {
+	if let Some(id) = active_id.clone()
+		&& let Ok(client) = MastodonClient::new(url)
+	{
 		state.client = Some(client.clone());
-		state.session = Some(Session::new(client.clone(), token.clone()));
+		state.session = Some(Session::new(id, client.clone(), token.clone()));
 		if let Some(requests) = state.requests() {
 			fetch_instance_info(&requests);
 			fetch_posting_defaults(&requests);
@@ -296,6 +298,12 @@ pub fn switch_to_account(
 	update_window_title(state, frame);
 	if let Some(mb) = frame.get_menu_bar() {
 		update_menu_labels(&mb, state);
+	}
+	let held = active_id.and_then(|id| state.held_commands.remove(&id)).unwrap_or_default();
+	if let Some(handles) = &state.handles {
+		for command in held {
+			let _ = handles.ui_tx.send(command);
+		}
 	}
 }
 

@@ -359,6 +359,17 @@ impl Timeline {
 		}
 	}
 
+	/// Stops the stream and forgets what was being loaded, since another account is about to be shown and the answers
+	/// to this one's requests will be dropped.
+	pub fn put_aside(&mut self) {
+		self.stream_handle = None;
+		self.stream_connected = false;
+		self.loading_more = false;
+		self.loading_more_in_background = false;
+		self.pending_find_next = false;
+		self.pending_find_prev = false;
+	}
+
 	pub fn find_next(&self, start_index: usize, config: &Config) -> Option<usize> {
 		let query = self.find_query.as_ref()?.to_lowercase();
 		let effective_sort_order = self.effective_sort_order(config);

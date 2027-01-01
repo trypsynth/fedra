@@ -641,7 +641,7 @@ pub(super) fn view_thread(ctx: &mut UiCommandContext<'_>) {
 							return;
 						}
 					};
-					requests.request(
+					requests.write(
 						move |client, token| {
 							change_relationship(client, token, &account_id, action, FollowOptions::default())
 						},

@@ -1,10 +1,8 @@
-use crate::{
-	AppState,
-	mastodon::{Poll, Status},
-};
+use super::NetworkResponseContext;
+use crate::mastodon::{Poll, Status};
 
-pub(super) fn update_poll_in_timelines(state: &mut AppState, poll: &Poll) {
-	for timeline in state.timeline_manager.iter_mut() {
+pub(super) fn update_poll_in_timelines(ctx: &mut NetworkResponseContext<'_>, poll: &Poll) {
+	for timeline in ctx.timelines() {
 		for entry in &mut timeline.entries {
 			if let Some(status) = entry.as_status_mut() {
 				if let Some(p) = &mut status.poll
@@ -23,9 +21,9 @@ pub(super) fn update_poll_in_timelines(state: &mut AppState, poll: &Poll) {
 	}
 }
 
-/// Removes a status from all timelines.
-pub(super) fn remove_status_from_timelines(state: &mut AppState, status_id: &str) {
-	for timeline in state.timeline_manager.iter_mut() {
+/// Removes a status from all of its account's timelines.
+pub(super) fn remove_status_from_timelines(ctx: &mut NetworkResponseContext<'_>, status_id: &str) {
+	for timeline in ctx.timelines() {
 		timeline.entries.retain(|entry| {
 			if let Some(status) = entry.as_status() {
 				if status.id == status_id {
@@ -42,12 +40,12 @@ pub(super) fn remove_status_from_timelines(state: &mut AppState, status_id: &str
 	}
 }
 
-/// Updates a status in all timelines where it appears.
-pub(super) fn update_status_in_timelines<F>(state: &mut AppState, status_id: &str, updater: F)
+/// Updates a status in all of its account's timelines where it appears.
+pub(super) fn update_status_in_timelines<F>(ctx: &mut NetworkResponseContext<'_>, status_id: &str, updater: F)
 where
 	F: Fn(&mut Status),
 {
-	for timeline in state.timeline_manager.iter_mut() {
+	for timeline in ctx.timelines() {
 		for entry in &mut timeline.entries {
 			if let Some(status) = entry.as_status_mut() {
 				if status.id == status_id {
@@ -63,9 +61,9 @@ where
 	}
 }
 
-/// Updates the following state of a tag in all timelines.
-pub(super) fn update_tag_in_timelines(state: &mut AppState, tag_name: &str, following: bool) {
-	for timeline in state.timeline_manager.iter_mut() {
+/// Updates the following state of a tag in all of its account's timelines.
+pub(super) fn update_tag_in_timelines(ctx: &mut NetworkResponseContext<'_>, tag_name: &str, following: bool) {
+	for timeline in ctx.timelines() {
 		for entry in &mut timeline.entries {
 			if let Some(status) = entry.as_status_mut() {
 				let check_status = |s: &mut Status| {

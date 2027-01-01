@@ -596,7 +596,7 @@ fn send_toggle_follow(ctx: &mut UiCommandContext<'_>, selected_user: Account) {
 	};
 	let account_id = Some(selected_user.id).filter(|id| !id.is_empty());
 	let target_name = selected_user.username;
-	requests.request(
+	requests.write(
 		move |client, token| network::toggle_follow(client, token, account_id, &selected_user.acct),
 		move |ctx, (action, result)| relationship_updated(ctx, &target_name, action, result),
 	);

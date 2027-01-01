@@ -6,8 +6,10 @@ use crate::{UiCommand, mastodon::Tag, ui::dialogs};
 pub fn following_changed<T>(ctx: &mut NetworkResponseContext<'_>, name: &str, result: &Result<T>, following: bool) {
 	match result {
 		Ok(_) => {
-			update_tag_in_timelines(ctx.state, name, following);
-			if let Some(dlg) = &ctx.state.hashtag_dialog {
+			update_tag_in_timelines(ctx, name, following);
+			if ctx.away.is_none()
+				&& let Some(dlg) = &ctx.state.hashtag_dialog
+			{
 				dlg.update_tag(name, following);
 			}
 			ctx.announce(&format!("{} #{name}", if following { "Followed" } else { "Unfollowed" }));
@@ -23,7 +25,9 @@ pub fn following_changed<T>(ctx: &mut NetworkResponseContext<'_>, name: &str, re
 pub fn muted_changed<T>(ctx: &NetworkResponseContext<'_>, name: &str, result: &Result<T>, muted: bool) {
 	match result {
 		Ok(_) => {
-			if let Some(dlg) = &ctx.state.hashtag_dialog {
+			if ctx.away.is_none()
+				&& let Some(dlg) = &ctx.state.hashtag_dialog
+			{
 				dlg.update_tag_muted(name, muted);
 			}
 			ctx.announce(&format!("{} #{name}", if muted { "Muted" } else { "Unmuted" }));

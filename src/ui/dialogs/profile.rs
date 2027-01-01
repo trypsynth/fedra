@@ -452,7 +452,7 @@ impl HashtagDialog {
 			};
 			let name = tag.name;
 			let follow = !tag.following;
-			requests_action.request(
+			requests_action.write(
 				{
 					let name = name.clone();
 					move |client, token| {
@@ -471,7 +471,7 @@ impl HashtagDialog {
 			};
 			let name = tag.name;
 			let mute = !tag.muted;
-			requests.request(
+			requests.write(
 				{
 					let name = name.clone();
 					move |client, token| {
