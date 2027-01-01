@@ -957,6 +957,10 @@ pub(super) fn recover_draft(ctx: &mut UiCommandContext<'_>, pending: PendingPost
 	config.default_visibility = pending.last_result.visibility;
 	config.initial_thread_mode = pending.last_result.continue_thread;
 	config.max_media_description_chars = state.max_media_description_chars;
+	config.recovered = Some(dialogs::RecoveredDraft {
+		content_type: pending.last_result.content_type,
+		scheduled_at: pending.last_result.scheduled_at,
+	});
 	let max_post_chars = state.max_post_chars;
 	let poll_limits = state.poll_limits.clone();
 	let compose_prefs = dialogs::ComposePrefs::from_state(state);

@@ -105,6 +105,13 @@ impl ComposePrefs {
 	}
 }
 
+/// The parts of a draft that only one written before can have.
+#[derive(Debug, Clone)]
+pub struct RecoveredDraft {
+	pub content_type: Option<String>,
+	pub scheduled_at: Option<String>,
+}
+
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone)]
 pub struct ComposeDialogConfig {
@@ -121,6 +128,8 @@ pub struct ComposeDialogConfig {
 	pub initial_thread_mode: bool,
 	pub quoted_text: Option<String>,
 	pub max_media_description_chars: Option<usize>,
+	/// Set for a draft that was written before but never sent, which closing the dialog would lose.
+	pub recovered: Option<RecoveredDraft>,
 }
 
 const fn visibility_index(visibility: PostVisibility) -> usize {
@@ -809,6 +818,13 @@ fn parse_schedule_inputs(date_value: &str, time_value: &str) -> Option<DateTime<
 	Some(resolved.with_timezone(&Utc))
 }
 
+const TOO_SOON: &str = "Scheduled time must be at least 5 minutes in the future.";
+
+/// Whether the instance would refuse to schedule a post for `time`, or publish it at once if it has passed.
+fn is_too_soon(time: DateTime<Utc>) -> bool {
+	time < Utc::now() + chrono::Duration::minutes(5)
+}
+
 #[allow(clippy::option_option)]
 /// Asks when to post. `Some(None)` is the Clear button, which `can_clear` leaves out.
 pub(super) fn prompt_for_schedule(
@@ -874,9 +890,8 @@ pub(super) fn prompt_for_schedule(
 		show_warning(parent, "Enter date as YYYY-MM-DD and time as HH:MM.", "Invalid Schedule");
 		return None;
 	};
-	let minimum = Utc::now() + chrono::Duration::minutes(5);
-	if scheduled_utc < minimum {
-		show_warning(parent, "Scheduled time must be at least 5 minutes in the future.", "Invalid Schedule");
+	if is_too_soon(scheduled_utc) {
+		show_warning(parent, TOO_SOON, "Invalid Schedule");
 		return None;
 	}
 	Some(Some(scheduled_utc.to_rfc3339_opts(SecondsFormat::Secs, true)))
@@ -899,6 +914,9 @@ pub fn prompt_for_compose(
 	let initial_content = config.initial_content.clone();
 	let initial_cw = config.initial_cw.clone();
 	let default_visibility = config.default_visibility;
+	let was_recovered = config.recovered.is_some();
+	let (initial_content_type, initial_schedule) =
+		config.recovered.clone().map(|draft| (draft.content_type, draft.scheduled_at)).unwrap_or_default();
 	let ComposePrefs { enter_to_send, confirm_discard, default_language, languages } = prefs;
 	let discard_title = title_prefix.clone();
 	let (opened_media, opened_poll) = (initial_media.clone(), initial_poll.clone());
@@ -939,7 +957,8 @@ pub fn prompt_for_compose(
 	];
 	let content_type_labels: Vec<String> = content_type_options.iter().map(|(label, _)| label.clone()).collect();
 	let content_type_choice = Choice::builder(&panel).with_choices(content_type_labels).build();
-	content_type_choice.set_selection(0);
+	let initial_content_type = content_type_options.iter().position(|(_, value)| *value == initial_content_type);
+	content_type_choice.set_selection(initial_content_type.and_then(|index| u32::try_from(index).ok()).unwrap_or(0));
 	let visibility_label = StaticText::builder(&panel).with_label("&Visibility:").build();
 	let visibility_choices: Vec<String> = PostVisibility::all().iter().map(|v| v.display_name().to_string()).collect();
 	let visibility_choice = Choice::builder(&panel).with_choices(visibility_choices).build();
@@ -967,7 +986,7 @@ pub fn prompt_for_compose(
 	let poll_button = Button::builder(&panel).with_label("Add &Poll...").build();
 	let schedule_button = Button::builder(&panel).with_label("&Schedule...").build();
 	let clear_schedule_button = Button::builder(&panel).with_label("Clear Schedule").build();
-	clear_schedule_button.enable(false);
+	clear_schedule_button.enable(initial_schedule.is_some());
 	let thread_checkbox = CheckBox::builder(&panel).with_label("T&hread mode").build();
 	if !config.show_thread_checkbox {
 		thread_checkbox.show(false);
@@ -1060,7 +1079,7 @@ pub fn prompt_for_compose(
 			None => {}
 		}
 	});
-	let scheduled_state: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+	let scheduled_state: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(initial_schedule));
 	if config.show_schedule_controls {
 		let scheduled_state_set = scheduled_state.clone();
 		let schedule_button_set = schedule_button;
@@ -1131,25 +1150,32 @@ pub fn prompt_for_compose(
 	if config.show_schedule_controls {
 		schedule_button.set_label(&schedule_button_label(scheduled_state.borrow().as_deref()));
 	}
-	let dialog_ok = dialog;
-	let content_text_ok = content_text;
-	let title_prefix_ok = title_prefix.clone();
-	ok_button.on_click(move |_| {
-		let content = content_text_ok.value();
-		let char_count = content.trim().chars().count();
-		if char_count > max_chars {
-			show_warning(
-				&dialog_ok,
-				format!("Post is {char_count} characters, which exceeds the {max_chars} character limit."),
-				&title_prefix_ok,
-			);
-		} else {
-			dialog_ok.end_modal(ID_OK);
-		}
-	});
-	let dialog_enter = dialog;
-	let content_text_enter = content_text;
-	let title_prefix_enter = title_prefix.clone();
+	let submit = {
+		let scheduled_state = scheduled_state.clone();
+		Rc::new(move || {
+			let char_count = content_text.value().trim().chars().count();
+			if char_count > max_chars {
+				show_warning(
+					&dialog,
+					format!("Post is {char_count} characters, which exceeds the {max_chars} character limit."),
+					&title_prefix,
+				);
+				return;
+			}
+			// Checked again here, since time has passed since it was chosen, a lot of it for a draft that failed to send.
+			let scheduled = scheduled_state.borrow().as_deref().and_then(|iso| DateTime::parse_from_rfc3339(iso).ok());
+			if scheduled.is_some_and(|time| is_too_soon(time.to_utc())) {
+				show_warning(&dialog, TOO_SOON, &title_prefix);
+				return;
+			}
+			dialog.end_modal(ID_OK);
+		})
+	};
+	{
+		let submit = Rc::clone(&submit);
+		ok_button.on_click(move |_| submit());
+	}
+	let submit_shortcut = Rc::clone(&submit);
 	dialog.bind_internal(EventType::CHAR_HOOK, move |event| {
 		let key_event = KeyboardEvent::new(event);
 		// Up/Down, Enter, Tab and Escape belong to the mention suggestions while they're open.
@@ -1163,40 +1189,17 @@ pub fn prompt_for_compose(
 			&& !key_event.alt_down()
 			&& !key_event.meta_down()
 		{
-			let content = content_text_enter.value();
-			let char_count = content.trim().chars().count();
-			if char_count > max_chars {
-				show_warning(
-					&dialog_enter,
-					format!("Post is {char_count} characters, which exceeds the {max_chars} character limit."),
-					&title_prefix_enter,
-				);
-			} else {
-				dialog_enter.end_modal(ID_OK);
-			}
+			submit_shortcut();
 			key_event.event.skip(false);
 		} else {
 			key_event.event.skip(true);
 		}
 	});
-	let dialog_enter = dialog;
-	let content_text_enter = content_text;
-	let title_prefix_enter = title_prefix;
 	content_text.on_enter(move || {
-		if !enter_to_send {
-			return false;
+		if enter_to_send {
+			submit();
 		}
-		let char_count = content_text_enter.value().trim().chars().count();
-		if char_count > max_chars {
-			show_warning(
-				&dialog_enter,
-				format!("Post is {char_count} characters, which exceeds the {max_chars} character limit."),
-				&title_prefix_enter,
-			);
-		} else {
-			dialog_enter.end_modal(ID_OK);
-		}
-		true
+		enter_to_send
 	});
 	dialog.centre();
 	content_text.set_focus();
@@ -1210,7 +1213,8 @@ pub fn prompt_for_compose(
 		let poll_state = poll_state.clone();
 		move || {
 			let cw = if cw_checkbox.get_value() { cw_text.value() } else { String::new() };
-			content_text.value().trim() != initial_content.trim()
+			was_recovered
+				|| content_text.value().trim() != initial_content.trim()
 				|| cw.trim() != initial_cw.as_deref().unwrap_or_default().trim()
 				|| *media_items.borrow() != opened_media
 				|| *poll_state.borrow() != opened_poll
@@ -1316,6 +1320,7 @@ pub fn prompt_for_post(
 			initial_thread_mode: false,
 			quoted_text: None,
 			max_media_description_chars,
+			recovered: None,
 		},
 		Vec::new(),
 		None,
@@ -1352,6 +1357,7 @@ pub fn prompt_for_direct_message(
 			initial_thread_mode: false,
 			quoted_text: None,
 			max_media_description_chars,
+			recovered: None,
 		},
 		Vec::new(),
 		None,
@@ -1400,6 +1406,7 @@ pub fn prompt_for_reply(
 			initial_thread_mode,
 			quoted_text: None,
 			max_media_description_chars,
+			recovered: None,
 		},
 		Vec::new(),
 		None,
@@ -1454,6 +1461,7 @@ pub fn prompt_for_edit(
 			initial_thread_mode: false,
 			quoted_text: None,
 			max_media_description_chars,
+			recovered: None,
 		},
 		initial_media,
 		initial_poll,
@@ -1497,6 +1505,7 @@ pub fn prompt_for_quote(
 			initial_thread_mode: false,
 			quoted_text: Some(quoted_text),
 			max_media_description_chars,
+			recovered: None,
 		},
 		Vec::new(),
 		None,
