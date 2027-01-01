@@ -8,13 +8,15 @@ use super::{
 use crate::{
 	PendingPost, UiCommand,
 	mastodon::{Poll, PostSubmission, Status, StatusAction, StatusSource, friendly_time_local},
-	network::{self, PostData, StatusEdit, Target, resolve_status, submit},
+	network::{self, EditMedia, PostData, StatusEdit, Target, resolve_status, submit},
 	ui::commands::{Requests, run_edit_post_dialog},
 };
 
 /// Publishes or schedules `post`, a new post or a quote, kept as the pending post `id`.
 pub fn post(requests: &Requests, id: u64, post: PostData) {
-	requests.write(
+	let uploads = !post.media.is_empty();
+	requests.send(
+		uploads,
 		move |client, token| submit(client, token, &post, None),
 		move |ctx, result| submitted(ctx, id, &POST, result),
 	);
@@ -22,7 +24,9 @@ pub fn post(requests: &Requests, id: u64, post: PostData) {
 
 /// Replies to `target` with `post`, kept as the pending post `id`.
 pub fn reply(requests: &Requests, id: u64, target: Target, post: PostData) {
-	requests.write(
+	let uploads = !post.media.is_empty();
+	requests.send(
+		uploads,
 		move |client, token| network::reply(client, token, target, &post),
 		move |ctx, result| submitted(ctx, id, &REPLY, result),
 	);
@@ -30,7 +34,9 @@ pub fn reply(requests: &Requests, id: u64, target: Target, post: PostData) {
 
 /// Edits a post, with the edit kept as the pending post `id`.
 pub fn edit(requests: &Requests, id: u64, status_id: String, changes: StatusEdit) {
-	requests.write(
+	let uploads = changes.media.iter().any(|item| matches!(item, EditMedia::New(_)));
+	requests.send(
+		uploads,
 		move |client, token| network::edit(client, token, &status_id, changes),
 		move |ctx, result| {
 			let pending = ctx.state.pending_posts.remove(&id);

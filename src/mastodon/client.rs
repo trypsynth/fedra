@@ -10,7 +10,7 @@ mod statuses;
 mod tags;
 mod timelines;
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use reqwest::{
@@ -23,6 +23,12 @@ pub use timelines::Markers;
 use super::USER_AGENT;
 
 pub const DEFAULT_SCOPES: &str = "read write follow";
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long a request that sends files can take. reqwest's 30 seconds cover the whole request, which a large file on a
+/// slow connection can't be sent in.
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Debug, Clone)]
 pub struct MastodonClient {
@@ -38,7 +44,11 @@ pub struct AppCredentials {
 
 impl MastodonClient {
 	pub fn new(base_url: Url) -> Result<Self> {
-		let http = Client::builder().user_agent(USER_AGENT).build().context("Failed to create HTTP client")?;
+		let http = Client::builder()
+			.user_agent(USER_AGENT)
+			.connect_timeout(CONNECT_TIMEOUT)
+			.build()
+			.context("Failed to create HTTP client")?;
 		Ok(Self { base_url, http })
 	}
 

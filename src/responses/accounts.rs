@@ -285,7 +285,8 @@ fn credentials_fetched(ctx: &NetworkResponseContext<'_>, account: &Account, max_
 		move |frame| dialogs::show_profile_edit_dialog(frame, &account, max_profile_fields, &languages),
 		|ctx, update| {
 			if let Some(requests) = ctx.requests() {
-				requests.write(
+				requests.send(
+					update.avatar.is_some() || update.header.is_some(),
 					move |client, token| update_profile(client, token, &update),
 					|ctx, result| match result {
 						Ok(account) => profile_updated(ctx, account),

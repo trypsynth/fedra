@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 use reqwest::{Url, blocking::multipart};
 
-use crate::mastodon::{Account, MastodonClient, Relationship};
+use crate::mastodon::{Account, MastodonClient, Relationship, client::UPLOAD_TIMEOUT};
 
 impl MastodonClient {
 	pub fn get_account(&self, access_token: &str, account_id: &str) -> Result<Account> {
@@ -269,6 +269,7 @@ impl MastodonClient {
 		if let Some(v) = source_language {
 			form = form.text("source[language]", v.to_string());
 		}
-		Self::send_json(self.http.patch(url).bearer_auth(access_token).multipart(form), "update credentials")
+		let request = self.http.patch(url).bearer_auth(access_token).timeout(UPLOAD_TIMEOUT).multipart(form);
+		Self::send_json(request, "update credentials")
 	}
 }

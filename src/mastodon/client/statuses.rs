@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::mastodon::{
 	Account, MastodonClient, Poll, PostSubmission, ScheduledStatus, Status, StatusAction, StatusContext, StatusSource,
-	StatusVersion,
+	StatusVersion, client::UPLOAD_TIMEOUT,
 };
 
 #[derive(Debug, Deserialize)]
@@ -113,7 +113,8 @@ impl MastodonClient {
 			let normalized = description.replace("\r\n", "\n");
 			form = form.text("description", normalized);
 		}
-		let response = Self::send(self.http.post(url).bearer_auth(access_token).multipart(form), "upload media")?;
+		let request = self.http.post(url).bearer_auth(access_token).timeout(UPLOAD_TIMEOUT).multipart(form);
+		let response = Self::send(request, "upload media")?;
 		let status = response.status();
 		let response = response.error_for_status().context("Instance rejected media upload")?;
 		let payload: MediaResponse = response.json().context("Invalid media upload response")?;

@@ -32,7 +32,7 @@ pub use post::run_edit_post_dialog;
 pub use selection::{get_selected_entry, get_selected_status};
 pub use settings::register_hotkeys;
 use url::Url;
-use wx_utils::tasks::{sleep, spawn_for};
+use wx_utils::tasks::{Background, sleep, spawn_for};
 use wxdragon::prelude::*;
 
 use crate::{
@@ -421,7 +421,25 @@ impl Requests {
 		T: Send + 'static,
 		G: FnOnce(&mut UiCommandContext<'_>, T) + 'static,
 	{
-		let answer = self.session.queued(request);
+		self.answer(self.session.queued(request), then);
+	}
+
+	/// Like [`Self::write`], for a request that may send files. One that `uploads` runs beside the account's queue, since
+	/// everything else the user does would otherwise wait for as long as the files take.
+	pub fn send<T, F, G>(&self, uploads: bool, request: F, then: G)
+	where
+		F: FnOnce(&MastodonClient, &str) -> T + Send + 'static,
+		T: Send + 'static,
+		G: FnOnce(&mut UiCommandContext<'_>, T) + 'static,
+	{
+		if uploads {
+			self.answer(self.session.call(request), then);
+		} else {
+			self.write(request, then);
+		}
+	}
+
+	fn answer<T: 'static>(&self, answer: Background<T>, then: impl FnOnce(&mut UiCommandContext<'_>, T) + 'static) {
 		let (handles, account_id) = (self.handles.clone(), self.session.account_id().to_owned());
 		spawn_for(&self.handles.frame, async move {
 			let answer = answer.await;
